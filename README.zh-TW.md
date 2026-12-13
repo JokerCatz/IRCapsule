@@ -30,18 +30,20 @@
 
 手機上的網頁設定介面，透過藍牙連線到膠囊。
 
-<table>
-  <tr>
-    <td align="center"><img src="docs/screenshots/signals.jpg" width="260" alt="紅外線訊號分頁：已儲存的訊號與波形，可發射、預覽、停用、重新命名、刪除"></td>
-    <td align="center"><img src="docs/screenshots/remote.jpg" width="260" alt="遙控器分頁：自訂的電視遙控器，有方向鍵、音量、YouTube、Netflix 與電源"></td>
-    <td align="center"><img src="docs/screenshots/device.jpg" width="260" alt="裝置分頁：藍牙電視配對與藍牙存取 header"></td>
-  </tr>
-  <tr>
-    <td align="center"><b>紅外線訊號</b><br>已儲存的訊號與波形</td>
-    <td align="center"><b>遙控器</b><br>自訂電視遙控器</td>
-    <td align="center"><b>裝置</b><br>電視配對與存取 header</td>
-  </tr>
-</table>
+<p align="center">
+  <img src="docs/screenshots/signals.jpg" width="320" alt="紅外線訊號分頁：已儲存的訊號與波形，可發射、預覽、停用、重新命名、刪除"><br>
+  <b>紅外線訊號</b>：已儲存的訊號與波形
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/remote.jpg" width="320" alt="遙控器分頁：自訂的電視遙控器，有方向鍵、音量、YouTube、Netflix 與電源"><br>
+  <b>遙控器</b>：自訂電視遙控器
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/device.jpg" width="320" alt="裝置分頁：藍牙電視配對與藍牙存取 header"><br>
+  <b>裝置</b>：電視配對與存取 header
+</p>
 
 ## 目前狀態
 

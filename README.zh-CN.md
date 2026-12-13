@@ -30,18 +30,20 @@
 
 手机上的网页设置界面，通过蓝牙连接到胶囊（截图中的界面语言为繁体中文）。
 
-<table>
-  <tr>
-    <td align="center"><img src="docs/screenshots/signals.jpg" width="260" alt="红外信号页：已保存的信号与波形，可发射、预览、停用、重命名、删除"></td>
-    <td align="center"><img src="docs/screenshots/remote.jpg" width="260" alt="遥控器页：自定义的电视遥控器，有方向键、音量、YouTube、Netflix 与电源"></td>
-    <td align="center"><img src="docs/screenshots/device.jpg" width="260" alt="设备页：蓝牙电视配对与蓝牙访问 header"></td>
-  </tr>
-  <tr>
-    <td align="center"><b>红外信号</b><br>已保存的信号与波形</td>
-    <td align="center"><b>遥控器</b><br>自定义电视遥控器</td>
-    <td align="center"><b>设备</b><br>电视配对与访问 header</td>
-  </tr>
-</table>
+<p align="center">
+  <img src="docs/screenshots/signals.jpg" width="320" alt="红外信号页：已保存的信号与波形，可发射、预览、停用、重命名、删除"><br>
+  <b>红外信号</b>：已保存的信号与波形
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/remote.jpg" width="320" alt="遥控器页：自定义的电视遥控器，有方向键、音量、YouTube、Netflix 与电源"><br>
+  <b>遥控器</b>：自定义电视遥控器
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/device.jpg" width="320" alt="设备页：蓝牙电视配对与蓝牙访问 header"><br>
+  <b>设备</b>：电视配对与访问 header
+</p>
 
 ## 当前状态
 
