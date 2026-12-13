@@ -26,6 +26,23 @@
 - **輸出：** 對家電發射紅外線，或透過藍牙對配對的電視送出按鍵。
 - 裝置上沒有網頁伺服器、不用 Wi-Fi、不用 SD 卡。所有資料存在晶片的 4 MB 快閃記憶體。
 
+## 畫面截圖
+
+手機上的網頁設定介面，透過藍牙連線到膠囊。
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/signals.jpg" width="260" alt="紅外線訊號分頁：已儲存的訊號與波形，可發射、預覽、停用、重新命名、刪除"></td>
+    <td align="center"><img src="docs/screenshots/remote.jpg" width="260" alt="遙控器分頁：自訂的電視遙控器，有方向鍵、音量、YouTube、Netflix 與電源"></td>
+    <td align="center"><img src="docs/screenshots/device.jpg" width="260" alt="裝置分頁：藍牙電視配對與藍牙存取 header"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>紅外線訊號</b><br>已儲存的訊號與波形</td>
+    <td align="center"><b>遙控器</b><br>自訂電視遙控器</td>
+    <td align="center"><b>裝置</b><br>電視配對與存取 header</td>
+  </tr>
+</table>
+
 ## 目前狀態
 
 | 項目 | 狀態 |
@@ -190,6 +207,7 @@ firmware/tools/  電腦端測試與開發工具（Python）
 web/index.html   設定網頁（單一靜態檔案）
 docs/wiring.html 電路圖與組裝指南（單一檔案，用瀏覽器開啟，英文）
 docs/protocol.md 通訊協定（英文）
+docs/screenshots/ README 使用的截圖
 docs/spec.zh-TW.md  開工前的完整設計規格與討論（繁體中文）
 ```
 

@@ -26,6 +26,23 @@
 - **输出：** 向家电发射红外信号，或通过蓝牙向已配对的电视发送按键。
 - 设备上没有网页服务器、不用 Wi-Fi、不用 SD 卡。所有数据保存在芯片的 4 MB 闪存里。
 
+## 界面截图
+
+手机上的网页设置界面，通过蓝牙连接到胶囊（截图中的界面语言为繁体中文）。
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/signals.jpg" width="260" alt="红外信号页：已保存的信号与波形，可发射、预览、停用、重命名、删除"></td>
+    <td align="center"><img src="docs/screenshots/remote.jpg" width="260" alt="遥控器页：自定义的电视遥控器，有方向键、音量、YouTube、Netflix 与电源"></td>
+    <td align="center"><img src="docs/screenshots/device.jpg" width="260" alt="设备页：蓝牙电视配对与蓝牙访问 header"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>红外信号</b><br>已保存的信号与波形</td>
+    <td align="center"><b>遥控器</b><br>自定义电视遥控器</td>
+    <td align="center"><b>设备</b><br>电视配对与访问 header</td>
+  </tr>
+</table>
+
 ## 当前状态
 
 | 项目 | 状态 |
@@ -191,6 +208,7 @@ firmware/tools/  电脑端测试与开发工具（Python）
 web/index.html   设置网页（单个静态文件）
 docs/wiring.html 电路图与组装指南（单个文件，用浏览器打开，英文）
 docs/protocol.md 通信协议（英文）
+docs/screenshots/ README 使用的截图
 docs/spec.zh-TW.md  开工前的完整设计规格与讨论（繁体中文）
 ```
 

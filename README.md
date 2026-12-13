@@ -30,6 +30,23 @@ spare remote (code your appliances ignore) ──IR──▶ [VS1838B ×1–4] �
 - **Output:** infrared to appliances, or key presses to a paired TV over Bluetooth.
 - No web server on the device, no Wi-Fi, no SD card. Everything is stored on the chip's 4 MB flash.
 
+## Screenshots
+
+The web config page on a phone, connected to a capsule over Bluetooth (the page is shown in Traditional Chinese).
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/signals.jpg" width="260" alt="IR signals tab: saved signals with waveforms, send / preview / disable / rename / delete"></td>
+    <td align="center"><img src="docs/screenshots/remote.jpg" width="260" alt="Remotes tab: a custom TV remote with direction keys, volume, YouTube, Netflix and power"></td>
+    <td align="center"><img src="docs/screenshots/device.jpg" width="260" alt="Device tab: pair a TV over Bluetooth and set the Bluetooth access header"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>IR signals</b><br>saved signals and their waveforms</td>
+    <td align="center"><b>Remotes</b><br>a custom TV remote</td>
+    <td align="center"><b>Device</b><br>TV pairing and access header</td>
+  </tr>
+</table>
+
 ## Status
 
 | Piece | State |
@@ -205,6 +222,7 @@ firmware/tools/  host-side test and development tools (Python)
 web/index.html   configuration page (single static file)
 docs/wiring.html Schematic and assembly guide (self-contained, open in a browser)
 docs/protocol.md Wire protocol
+docs/screenshots/ Screenshots used in the READMEs
 docs/spec.zh-TW.md  Full design spec and discussion (Traditional Chinese)
 ```
 
