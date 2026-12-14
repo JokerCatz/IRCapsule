@@ -2,6 +2,7 @@
 
     IRCAP_PORT=/dev/ttyACM1 python3 ota_check.py update  IMAGE.bin EXPECTED_FW     # send IMAGE, the board restarts into it
     IRCAP_PORT=/dev/ttyACM1 python3 ota_check.py updatez IMAGE.bin EXPECTED_FW     # the same, sent as raw deflate (4 KB window) that the board unpacks while receiving
+    IRCAP_PORT=...          python3 ota_check.py updatebin IMAGE.bin EXPECTED_FW   # packed, through the binary receiver (ota_bin = what a write to the binary characteristic does), with a frame dropped on purpose
     IRCAP_PORT=...          python3 ota_check.py refusez IMAGE.bin                  # damaged / short / oversize packed streams are refused
     IRCAP_PORT=...          python3 ota_check.py refuse  IMAGE.bin                  # wrong chip, damaged and short images are refused, the board keeps running
     IRCAP_PORT=...          python3 ota_check.py rollback CRASHING.bin OLD_FW       # an image that crashes at boot: the board comes back on OLD_FW
@@ -37,6 +38,27 @@ def send(c, img, finish=True, z=None, size=None):
         off = r["next"]
     return c.call("ota_end") if finish else r
 
+def send_bin(c, img, drop_at=None, frame=400, window=4000):
+    """The binary path as the page does it: frames of [offset][bytes], a check with ota_pos after every window, resend from where the board is."""
+    z = pack(img)
+    r = c.call("ota_begin", size=len(img), z=len(z))
+    if not r.get("ok"): return r, 0
+    off, resent, dropped = 0, 0, False
+    while off < len(z):
+        end = min(len(z), off + window)
+        for p in range(off, end, frame):
+            if drop_at is not None and not dropped and p >= drop_at:
+                dropped = True; continue                       # this frame never arrives
+            c.call("ota_bin", o=p, d=base64.b64encode(z[p:min(p + frame, end)]).decode())
+        for _ in range(30):
+            r = c.call("ota_pos")
+            if not r.get("ok"): return r, resent
+            if r["next"] >= end: break
+            time.sleep(0.1)
+        if r["next"] < end: resent += 1
+        off = r["next"]
+    return c.call("ota_end"), resent
+
 def snapshot(c):
     L = c.call("list")
     return json.dumps({k: L.get(k) for k in ("dev", "sig", "rule")}, sort_keys=True)
@@ -62,7 +84,19 @@ def main():
     check("the firmware supports updates", bool(info.get("ota")) and info.get("chip") == "esp32c3")
     before = snapshot(c)
     img = open(sys.argv[2], "rb").read()
-    if mode in ("update", "updatez"):
+    if mode == "updatebin":
+        want = sys.argv[3]
+        t0 = time.time(); r, resent = send_bin(c, img, drop_at=len(pack(img)) // 3); print("  sent in %.1f s, %d resends" % (time.time() - t0, resent))
+        check("the update is accepted", r.get("ok"), r)
+        check("the dropped frame was noticed and resent", resent >= 1)
+        c.close()
+        time.sleep(30)
+        c = reconnect(port)
+        check(f"the board runs {want} after the restart", c.call("info").get("fw") == want)
+        check("stored signals and rules are unchanged", snapshot(c) == before)
+        c.close(); c = Capsule(port)
+        check("still running it after a reset, so it was confirmed", c.call("info").get("fw") == want)
+    elif mode in ("update", "updatez"):
         want = sys.argv[3]
         check("the board can unpack", mode == "update" or info.get("z") == 1)
         t0 = time.time(); r = send(c, img, z=pack(img) if mode == "updatez" else None); print("  sent in %.1f s" % (time.time() - t0))

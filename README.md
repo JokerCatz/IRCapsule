@@ -106,7 +106,7 @@ the project's service id is not advertised, but the TV remote service has to be.
 
 **Device** tab → **Firmware update**. The page reads `firmware/latest.json` from its own site, compares it with the version on the capsule and
 offers **Download and update**. It downloads the image, checks its SHA-256, then sends it to the capsule over Bluetooth (or USB, the same commands)
-in small pieces. The image is sent packed (raw deflate, about 60% of 630 KB; the capsule unpacks it on the way), so keep the page open and the capsule close. The capsule writes it into the second app slot, checks it, and
+in small pieces. Over Bluetooth the data goes through a binary characteristic (no JSON or base64 around it; lost pieces are detected and resent). The image is sent packed (raw deflate, about 60% of 630 KB; the capsule unpacks it on the way), so keep the page open and the capsule close. The capsule writes it into the second app slot, checks it, and
 only then restarts into it. Signals, rules, remotes and pairing stay. If the new firmware does not come up (Bluetooth within 20 s) the capsule returns to
 the old one at the next reset, so unplugging and replugging is the way out of a bad update.
 

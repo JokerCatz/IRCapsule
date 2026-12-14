@@ -97,7 +97,7 @@
    IR Capsule web config. One static file, no build. Talks the device's line-JSON protocol
    (docs/protocol.md) over Web Bluetooth, Web Serial, a dev WebSocket bridge, or a built-in demo.
    ========================================================================================= */
-const SVC = "9f1d0001-6b7a-4c5e-8a2b-1c4a9e5d7f10", RXU = "9f1d0002-6b7a-4c5e-8a2b-1c4a9e5d7f10", TXU = "9f1d0003-6b7a-4c5e-8a2b-1c4a9e5d7f10";
+const SVC = "9f1d0001-6b7a-4c5e-8a2b-1c4a9e5d7f10", RXU = "9f1d0002-6b7a-4c5e-8a2b-1c4a9e5d7f10", TXU = "9f1d0003-6b7a-4c5e-8a2b-1c4a9e5d7f10", OTAU = "9f1d0004-6b7a-4c5e-8a2b-1c4a9e5d7f10";
 const ST = { DRAFT: 0, ACTIVE: 1, OFF: 2 };
 const enc = new TextEncoder(), dec = new TextDecoder();
 const $ = (s, e = document) => e.querySelector(s);
@@ -533,6 +533,7 @@ class BleLink extends Link {
     this.dev.addEventListener("gattserverdisconnected", this.gone);
     const srv = await this.dev.gatt.connect(), svc = await srv.getPrimaryService(SVC);
     this.rxc = await svc.getCharacteristic(RXU); this.txc = await svc.getCharacteristic(TXU);
+    try { this.otac = await svc.getCharacteristic(OTAU); } catch (e) { this.otac = null; }   /* binary firmware data: only newer firmware has it */
     let wire = "", plain = "", queue = Promise.resolve();
     const wdec = new TextDecoder(), pdec = new TextDecoder();
     const lines = (buf, each) => { let i; while ((i = buf.indexOf("\n")) >= 0) { const l = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (l) each(l); } return buf; };
@@ -584,6 +585,9 @@ class BleLink extends Link {
     if (!this.encrypted) return this._pieces(b);
     for (let i = 0; i < b.length; i += 600) await this._pieces(enc.encode("~" + await this.channel.seal(b.slice(i, i + 600)) + "\n"));
   }
+  /* One binary frame ([offset][bytes]) to the firmware data characteristic: no JSON, no base64, no encryption layer. Without response where the browser allows it. */
+  async writeBin(frame) { if (this.otac.writeValueWithoutResponse) await this.otac.writeValueWithoutResponse(frame); else await this.otac.writeValueWithResponse(frame); }
+  get binOk() { return !!this.otac; }
   setMtu(mtu) { this.chunk = Math.max(20, Math.min(500, mtu - 3)); }   /* one write per ATT packet: fewer round trips than 180-byte pieces (a write is at most 512 bytes) */
   close() {
     try { this.dev.removeEventListener("gattserverdisconnected", this.gone); this.txc && this.txc.removeEventListener && this.txc.removeEventListener("characteristicvaluechanged", this.listener); } catch (e) {}
@@ -636,6 +640,13 @@ class MockLink extends Link {
     S.log.push({ t: 1000, m: "boot ok" });
   }
   async open() {}
+  get binOk() { return true; }
+  async writeBin(frame) {   /* what the capsule does with a write to the data characteristic: in order only, anything else is dropped */
+    const o = this.ota; if (!o) return; const off = frame[0] | (frame[1] << 8) | (frame[2] << 16) | (frame[3] * 16777216);
+    if (this.dropBin > 0 && off > 0) { this.dropBin--; return; }
+    if (off !== o.next) return;
+    const bytes = frame.subarray(4); o.got.push(String.fromCharCode(...bytes)); o.next += bytes.length;
+  }
   async _write(str) { setTimeout(() => this.handle(str.trim()), 8); }
   emit(o) { setTimeout(() => this.onLine(JSON.stringify(o)), 2); }
   logm(m) { const e = { t: Math.round(performance.now()), m }; this.s.log.push(e); this.emit({ ev: "log", ...e }); }
@@ -659,11 +670,12 @@ class MockLink extends Link {
     switch (m.cmd) {
       case "ping": return ok();
       case "ota_begin": if (!(m.size > 0 && m.size <= 1507328)) return err("bad size"); this.ota = { size: m.z || m.size, unpacked: m.z ? m.size : 0, next: 0, got: [] }; return ok({ next: 0 });
+      case "ota_pos": { const o = this.ota; if (!o) return err("no update running or it was dropped"); return ok({ next: o.next }); }
       case "ota_chunk": { const o = this.ota; if (!o) return err("no update running"); if (m.o !== o.next) return this.emit({ q: m.q, ok: false, err: "out of order", next: o.next }); if (this.dropNext) { this.dropNext = false; return; }
         const bin = atob(m.d); o.got.push(bin); o.next += bin.length; return ok({ next: o.next }); }
       case "ota_end": { const o = this.ota; if (!o) return err("no update running"); if (o.next !== o.size) return err("not all bytes arrived"); this.otaDone = o.got.join(""); this.otaUnpacked = o.unpacked; this.ota = null; return ok(); }
       case "ota_abort": this.ota = null; return ok();
-      case "info": return ok({ access: this.header ? 1 : 0, fw: "demo", name: S.name, heap: 90000, minheap: 85000, up: Math.round(performance.now() / 1000), layer: S.layer, rec: S.rec ? 1 : 0, ns: S.sigs.length, nr: S.rules.length, nd: S.devs.length, drafts: S.sigs.filter(x => x.st === 0).length, dedupe: S.dedupe, mtu: 512, chip: "esp32c3", ota: 1507328, z: 1, nvs: { used: 500 + S.sigs.length * 4, free: 31700, total: 32256 }, max: { sig: 96, rule: 48, dev: 16, raw: 1200, act: 8 } });
+      case "info": return ok({ access: this.header ? 1 : 0, fw: "demo", name: S.name, heap: 90000, minheap: 85000, up: Math.round(performance.now() / 1000), layer: S.layer, rec: S.rec ? 1 : 0, ns: S.sigs.length, nr: S.rules.length, nd: S.devs.length, drafts: S.sigs.filter(x => x.st === 0).length, dedupe: S.dedupe, mtu: 512, chip: "esp32c3", ota: 1507328, z: 1, bin: 1, nvs: { used: 500 + S.sigs.length * 4, free: 31700, total: 32256 }, max: { sig: 96, rule: 48, dev: 16, raw: 1200, act: 8 } });
       case "list": return ok({ layer: S.layer, dev: S.devs, sig: S.sigs, rule: S.rules });
       case "get": { const s = sg(m.id); return s ? ok({ ...s, raw: this.raw.get(s.id) }) : err("no such signal"); }
       case "frame": { const f = m.seq ? S.ring.find(x => x.seq === m.seq) : S.ring[S.ring.length - 1]; return f ? ok(f) : err("no such frame"); }
@@ -1504,6 +1516,30 @@ async function otaSend(img, version, unpacked) {   /* img: the bytes to send. un
   try {
     await S.dev.call("ota_begin", unpacked ? { size, z: img.length } : { size });
     let off = 0, tries = 0;
+    if (S.link && S.link.binOk && I.bin) {
+      /* binary: frames of [offset u32][bytes] without a reply each; after every window ask how far the capsule is and continue from there (a lost frame is just resent) */
+      const per = Math.max(16, S.link.chunk - 4), WINDOW = 4000;
+      let stuck = 0;
+      while (off < img.length) {
+        const end = Math.min(img.length, off + WINDOW);
+        otaPaint(t("Sending {pct}%", { pct: Math.floor(100 * off / img.length) }), off / img.length);
+        for (let p = off; p < end; p += per) {
+          const part = img.subarray(p, Math.min(end, p + per)), frame = new Uint8Array(4 + part.length);
+          frame[0] = p & 255; frame[1] = (p >> 8) & 255; frame[2] = (p >> 16) & 255; frame[3] = (p >>> 24) & 255; frame.set(part, 4);
+          await S.link.writeBin(frame);
+        }
+        let next = off;
+        let same = 0;
+        for (let k = 0; k < 40 && same < 3; k++) {   // frames still being written, or one was lost (then the capsule's position stops short of `end`)
+          const prev = next; next = (await S.dev.call("ota_pos", {}, 15000)).next; if (next >= end) break;
+          same = next === prev ? same + 1 : 0; await new Promise(r => setTimeout(r, 100));
+        }
+        if (next < off) throw new Error("the capsule went back");
+        stuck = next === off ? stuck + 1 : 0;
+        if (stuck > 4) throw new Error("the capsule stopped taking data");
+        off = next;
+      }
+    } else
     while (off < img.length) {
       otaPaint(t("Sending {pct}%", { pct: Math.floor(100 * off / img.length) }), off / img.length);
       try { const r = await S.dev.call("ota_chunk", { o: off, d: b64(img.subarray(off, off + OTA_CHUNK)) }, 15000); off = r.next; tries = 0; }

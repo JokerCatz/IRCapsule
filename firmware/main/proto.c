@@ -7,6 +7,7 @@
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "esp_heap_caps.h"
 #include "esp_system.h"
@@ -22,7 +23,7 @@
 #include "ui_store.h"
 #include "mbedtls/base64.h"
 
-#define FW_VERSION "0.3.2"
+#define FW_VERSION "0.3.3"
 #define LINE_MAX_LEN 12288
 
 volatile int g_ble_mtu = 23;
@@ -72,7 +73,7 @@ static void cmd_info(tr_id_t tr, long q)
     out_printf(&o, "{\"q\":%ld,\"ok\":true,\"fw\":\"%s\",\"name\":", q, FW_VERSION);
     out_jstr(&o, g_meta.device_name[0] ? g_meta.device_name : "IRCapsule");
     out_printf(&o, ",\"heap\":%u,\"minheap\":%u,\"up\":%lld,\"layer\":%u,\"rec\":%d,\"ns\":%d,\"nr\":%d,\"nd\":%d,\"drafts\":%d,"
-                   "\"access\":%d,\"dedupe\":%u,\"mtu\":%d,\"chip\":\"esp32c3\",\"ota\":%u,\"z\":1,\"nvs\":{\"used\":%u,\"free\":%u,\"total\":%u},"
+                   "\"access\":%d,\"dedupe\":%u,\"mtu\":%d,\"chip\":\"esp32c3\",\"ota\":%u,\"z\":1,\"bin\":1,\"nvs\":{\"used\":%u,\"free\":%u,\"total\":%u},"
                    "\"max\":{\"sig\":%d,\"rule\":%d,\"dev\":%d,\"raw\":%d,\"act\":%d}}",
                (unsigned)esp_get_free_heap_size(), (unsigned)esp_get_minimum_free_heap_size(),
                (long long)(esp_timer_get_time() / 1000000), engine_layer(), engine_recording(), ns, nr, nd, ndr,
@@ -393,6 +394,36 @@ static void cmd_access(tr_id_t tr, long q, const char *line)
  * ota_begin {size}  ota_chunk {o: offset, d: base64 of up to 2048 bytes} -> {next}  ota_end  ota_abort.
  * A chunk whose offset is not the next expected one is not written: the reply is an error that carries "next", so the page can resend. */
 static uint32_t s_ota_size, s_ota_next;   /* s_ota_size = bytes that will be sent (packed size if packed), s_ota_next = bytes received so far */
+static SemaphoreHandle_t s_olock;           /* the update state is touched by the command task and by the binary receiver */
+static volatile int s_ota_fail;             /* binary transfer: the update was dropped (bad data, flash error) */
+typedef struct { uint16_t len; uint8_t d[512]; } obuf_t;
+static QueueHandle_t s_oq;
+
+/* Binary path: the page writes [offset u32][bytes] to a characteristic, no JSON, no base64, no per-record encryption. The BLE host task only queues;
+ * this task writes. A frame whose offset is not the next one is dropped (the page asks `ota_pos` and resends from there). */
+static void ota_rx_task(void *p)
+{
+    obuf_t b;
+    for (;;) {
+        if (xQueueReceive(s_oq, &b, portMAX_DELAY) != pdTRUE || b.len < 5) continue;
+        uint32_t off = (uint32_t)b.d[0] | ((uint32_t)b.d[1] << 8) | ((uint32_t)b.d[2] << 16) | ((uint32_t)b.d[3] << 24);
+        size_t n = (size_t)b.len - 4;
+        xSemaphoreTake(s_olock, portMAX_DELAY);
+        if (ota_active() && !s_ota_fail && off == s_ota_next) {
+            if (n > s_ota_size - s_ota_next || ota_write(b.d + 4, n) != 0) { ota_abort(); s_ota_fail = 1; }
+            else s_ota_next += (uint32_t)n;
+        }
+        xSemaphoreGive(s_olock);
+    }
+}
+
+bool proto_ota_bin(const uint8_t *data, size_t len)
+{
+    obuf_t b;
+    if (!s_oq || len < 5 || len > sizeof b.d) return false;
+    b.len = (uint16_t)len; memcpy(b.d, data, len);
+    return xQueueSend(s_oq, &b, 0) == pdTRUE;   /* full: dropped, the page notices at its next sync */
+}
 
 static void cmd_ota_begin(tr_id_t tr, long q, const char *line)
 {
@@ -402,7 +433,7 @@ static void cmd_ota_begin(tr_id_t tr, long q, const char *line)
     if (z < 0 || z > size + size / 8 + 64) return reply_err(tr, q, "bad packed size");
     if (ota_begin((uint32_t)size, z > 0) != 0) return reply_err(tr, q, "cannot start the update");
     if (tr == TR_BLE) secure_fast();   /* many small writes follow: a short connection interval makes each one quicker */
-    s_ota_size = (uint32_t)(z > 0 ? z : size); s_ota_next = 0;
+    s_ota_size = (uint32_t)(z > 0 ? z : size); s_ota_next = 0; s_ota_fail = 0;
     ilog("firmware update: %ld bytes%s", size, z > 0 ? " (packed)" : "");
     reply_simple(tr, q, ",\"next\":0");
 }
@@ -534,13 +565,27 @@ static void handle(const char *line, tr_id_t tr)
         vTaskDelay(pdMS_TO_TICKS(300));
         esp_restart();
     } else if (!strcmp(cmd, "ota_begin")) {
-        cmd_ota_begin(tr, q, line);
+        xSemaphoreTake(s_olock, portMAX_DELAY); cmd_ota_begin(tr, q, line); xSemaphoreGive(s_olock);
     } else if (!strcmp(cmd, "ota_chunk")) {
-        cmd_ota_chunk(tr, q, line);
+        xSemaphoreTake(s_olock, portMAX_DELAY); cmd_ota_chunk(tr, q, line); xSemaphoreGive(s_olock);
+    } else if (!strcmp(cmd, "ota_pos")) {
+        /* binary transfer: how far the capsule has got. The page compares it with what it sent and resends from here */
+        xSemaphoreTake(s_olock, portMAX_DELAY);
+        if (s_ota_fail || !ota_active()) reply_err(tr, q, "no update running or it was dropped");
+        else { char ex[40]; snprintf(ex, sizeof ex, ",\"next\":%u", (unsigned)s_ota_next); reply_simple(tr, q, ex); }
+        xSemaphoreGive(s_olock);
+    } else if (!strcmp(cmd, "ota_bin")) {
+        /* test helper: the same as a write to the binary characteristic, for tests over USB: {"o":offset,"d":base64 of the bytes} */
+        static uint8_t fb[520]; long o = 0; size_t n = 0;
+        const char *d = strstr(line, "\"d\":\"");
+        js_int(line, "o", &o);
+        if (!d || !strchr(d + 5, '"') || mbedtls_base64_decode(fb + 4, sizeof fb - 4, &n, (const unsigned char *)d + 5, (size_t)(strchr(d + 5, '"') - (d + 5))) != 0) return reply_err(tr, q, "bad data");
+        fb[0] = (uint8_t)o; fb[1] = (uint8_t)(o >> 8); fb[2] = (uint8_t)(o >> 16); fb[3] = (uint8_t)(o >> 24);
+        proto_ota_bin(fb, n + 4) ? reply_simple(tr, q, NULL) : reply_err(tr, q, "queue full");
     } else if (!strcmp(cmd, "ota_end")) {
-        cmd_ota_end(tr, q);
+        xSemaphoreTake(s_olock, portMAX_DELAY); cmd_ota_end(tr, q); xSemaphoreGive(s_olock);
     } else if (!strcmp(cmd, "ota_abort")) {
-        ota_abort(); reply_simple(tr, q, NULL);
+        xSemaphoreTake(s_olock, portMAX_DELAY); ota_abort(); s_ota_fail = 0; xSemaphoreGive(s_olock); reply_simple(tr, q, NULL);
     } else if (!strcmp(cmd, "reboot")) {
         reply_simple(tr, q, NULL);
         vTaskDelay(pdMS_TO_TICKS(300));
@@ -585,5 +630,8 @@ void proto_init(void)
 {
     for (int i = 0; i < TR_COUNT; i++) s_buf[i] = malloc(LINE_MAX_LEN);
     s_q = xQueueCreate(16, sizeof(msg_t));
+    s_olock = xSemaphoreCreateMutex();
+    s_oq = xQueueCreate(12, sizeof(obuf_t));   /* 12 frames of up to 512 bytes: the page sends at most 4 KB between two checks */
+    xTaskCreate(ota_rx_task, "ota_rx", 4096, NULL, 4, NULL);
     xTaskCreate(worker, "proto", 8192, NULL, 4, NULL);
 }

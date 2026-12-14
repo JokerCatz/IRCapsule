@@ -39,10 +39,18 @@ try {
   ok(mock.otaUnpacked === img.length && got.length < img.length * 0.7, `the packed copy was sent (${got.length} of ${img.length} bytes) and the capsule is told the unpacked size`);
 
   await open('en');
-  const m2 = S.link; m2.dropNext = true;
+  const m2 = S.link; m2.dropBin = 2;   // the capsule loses two binary frames
   d.getElementById('ota-go').click(); await waitIdle(120000);
   const un2 = m2.otaDone ? await unpack(m2.otaDone) : new Uint8Array();
-  ok(un2.length === img.length && un2.every((c, i) => c === img[i]), 'a lost reply is recovered: the chunk is sent again');
+  ok(un2.length === img.length && un2.every((c, i) => c === img[i]), 'lost binary frames are noticed and sent again from where the capsule is');
+  ok(m2.dropBin === 0, 'the test really dropped frames');
+
+  await open('en');
+  S.info = { ...S.info, bin: 0 };   // a firmware without the binary characteristic: the JSON path
+  const m4 = S.link; m4.dropNext = true;
+  d.getElementById('ota-go').click(); await waitIdle(120000);
+  const un4 = m4.otaDone ? await unpack(m4.otaDone) : new Uint8Array();
+  ok(un4.length === img.length && un4.every((c, i) => c === img[i]), 'without the binary characteristic the JSON path still works (and recovers a lost reply)');
 
   await open('en');
   const m3 = S.link; let msg = '';

@@ -25,6 +25,7 @@ static const ble_uuid128_t SVC_UUID = BLE_UUID128_INIT(0x10,0x7f,0x5d,0x9e,0x4a,
 static const ble_uuid128_t RX_UUID  = BLE_UUID128_INIT(0x10,0x7f,0x5d,0x9e,0x4a,0x1c,0x2b,0x8a,0x5e,0x4c,0x7a,0x6b,0x02,0x00,0x1d,0x9f);
 static const ble_uuid128_t TX_UUID  = BLE_UUID128_INIT(0x10,0x7f,0x5d,0x9e,0x4a,0x1c,0x2b,0x8a,0x5e,0x4c,0x7a,0x6b,0x03,0x00,0x1d,0x9f);
 
+static const ble_uuid128_t OTA_UUID = BLE_UUID128_INIT(0x10,0x7f,0x5d,0x9e,0x4a,0x1c,0x2b,0x8a,0x5e,0x4c,0x7a,0x6b,0x04,0x00,0x1d,0x9f);   /* ...0004: firmware data, binary */
 static uint16_t s_tx_handle;
 static int s_links;
 static uint16_t s_new_pair = BLE_HS_CONN_HANDLE_NONE;   /* link that has just completed a new pairing */
@@ -42,6 +43,18 @@ static int rx_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *
     return 0;
 }
 
+/* Binary firmware data: only from the accepted web link (the one that passed the access header, if one is set). Anything else is ignored. */
+static int ota_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *ctxt, void *arg)
+{
+    if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) return BLE_ATT_ERR_UNLIKELY;
+    uint8_t tmp[512];
+    uint16_t len = OS_MBUF_PKTLEN(ctxt->om);
+    if (len > sizeof tmp || !secure_is_web(conn)) return 0;
+    os_mbuf_copydata(ctxt->om, 0, len, tmp);
+    proto_ota_bin(tmp, len);
+    return 0;
+}
+
 static int tx_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *ctxt, void *arg)
 {
     return BLE_ATT_ERR_READ_NOT_PERMITTED;
@@ -52,6 +65,7 @@ static const struct ble_gatt_svc_def GATT_SVCS[] = {
       .characteristics = (struct ble_gatt_chr_def[]) {
           { .uuid = &RX_UUID.u, .access_cb = rx_access, .flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_NO_RSP },
           { .uuid = &TX_UUID.u, .access_cb = tx_access, .val_handle = &s_tx_handle, .flags = BLE_GATT_CHR_F_NOTIFY },
+          { .uuid = &OTA_UUID.u, .access_cb = ota_access, .flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_NO_RSP },
           { 0 } } },
     { 0 }
 };

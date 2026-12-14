@@ -34,6 +34,13 @@ and jamming are not prevented. The capsule-to-TV link is separate.
 
 `firmware/tools/securelink.py` is a reference client.
 
+## Binary firmware data (Bluetooth only)
+
+Service characteristic `…0004` (write, with or without response) takes firmware bytes directly, so a firmware update does not go through JSON, base64 and the encryption records (about 1.8 times
+the bytes on the air for the line path). Only the **accepted** web link may write to it (the one that passed the access header, if one is set); writes from anyone else are ignored. Start the
+update with `ota_begin` as usual, then write frames `[offset u32 LE][bytes]` (up to MTU-3 bytes each); the capsule accepts a frame only if its offset is the next one expected and drops any other.
+About every 4000 bytes ask `ota_pos`: if `next` is behind what was sent (a frame was lost), continue from `next`. `ota_end` works as before. USB uses the `ota_chunk` line path.
+
 ## Requests and replies
 
 ```
@@ -67,7 +74,7 @@ used in a rule. Naming a draft and setting `state` to 1 makes it usable.
 | `cmd` | Arguments | Reply fields |
 |---|---|---|
 | `ping` | | |
-| `info` | | `fw`, `chip`, `ota` (size of the update slot in bytes, absent or 0 = this firmware cannot update itself), `z` (1 = it can unpack a packed update), `name`, `heap`, `up`, `layer`, `rec`, `ns`, `nr`, `nd`, `drafts`, `access` (0/1), `dedupe`, `mtu`, `nvs{used,free,total}`, `max{…}` |
+| `info` | | `fw`, `chip`, `ota` (size of the update slot in bytes, absent or 0 = this firmware cannot update itself), `z` (1 = it can unpack a packed update), `bin` (1 = it has the binary data characteristic), `name`, `heap`, `up`, `layer`, `rec`, `ns`, `nr`, `nd`, `drafts`, `access` (0/1), `dedupe`, `mtu`, `nvs{used,free,total}`, `max{…}` |
 | `list` | | `layer`, `dev[]`, `sig[]` (no raw), `rule[]` |
 | `get` | `id` | signal fields plus `raw` |
 | `frame` | `seq` (0 = newest of the last 6) | `seq`, `p`, `n`, `raw` |
@@ -93,6 +100,8 @@ used in a rule. Naming a draft and setting `state` to 1 makes it usable.
 | `inject` | `raw` | Test helper: behave as if the receiver just heard these timings. |
 | `ota_begin` | `size` (bytes of the app image), optional `z` | `next` (0). Starts a firmware update into the inactive app slot. Refused if `size` is 0 or larger than `info.ota`. With `z` (needs `info.z` = 1) the data that follows is the image as **raw deflate with a window of at most 4 KB** (zlib `wbits` -12), `z` bytes long; the capsule unpacks it while it arrives. The stream must end exactly at `size` bytes, otherwise `ota_end` refuses. Offsets and `next` then count packed bytes |
 | `ota_chunk` | `o` (offset), `d` (base64, up to 2048 bytes) | `next` (the offset it expects now). A chunk at any other offset is **not written**: `ok:false, err:"out of order"` plus `next`, so the client resends from there. The first block must be an image header for this chip (ESP32-C3), otherwise the transfer is dropped |
+| `ota_pos` | | `next`: how many bytes of the update the capsule has taken in. Used by the **binary path** (below): error if no update is running or it was dropped |
+| `ota_bin` | `o`, `d` (base64) | Test helper: queues one binary frame as if it had been written to the data characteristic. Not used by the page |
 | `ota_end` | | Checks the image (header and the SHA-256 the build appended); on success sets it as the next boot image, replies, and restarts about half a second later. A new image that does not bring Bluetooth up within 20 s is replaced by the previous one at the next reset (app rollback). `ok:false` with the transfer dropped otherwise |
 | `ota_abort` | | Drops a running transfer |
 | `reboot` / `reset` | `reset` needs `confirm:1` | `reset` erases all stored data. |
