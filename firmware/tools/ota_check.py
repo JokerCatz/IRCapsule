@@ -1,6 +1,8 @@
 """Firmware update test over USB (the same ota_* commands the page sends over Bluetooth).
 
     IRCAP_PORT=/dev/ttyACM1 python3 ota_check.py update  IMAGE.bin EXPECTED_FW     # send IMAGE, the board restarts into it
+    IRCAP_PORT=/dev/ttyACM1 python3 ota_check.py updatez IMAGE.bin EXPECTED_FW     # the same, sent as raw deflate (4 KB window) that the board unpacks while receiving
+    IRCAP_PORT=...          python3 ota_check.py refusez IMAGE.bin                  # damaged / short / oversize packed streams are refused
     IRCAP_PORT=...          python3 ota_check.py refuse  IMAGE.bin                  # wrong chip, damaged and short images are refused, the board keeps running
     IRCAP_PORT=...          python3 ota_check.py rollback CRASHING.bin OLD_FW       # an image that crashes at boot: the board comes back on OLD_FW
 
@@ -17,14 +19,19 @@ def check(name, cond, info=""):
 
 CHUNK = 1536
 
-def send(c, img, finish=True):
-    """Returns the reply of ota_end (or the failing reply)."""
-    r = c.call("ota_begin", size=len(img))
+import zlib
+def pack(img):
+    c = zlib.compressobj(9, zlib.DEFLATED, -12); return c.compress(img) + c.flush()
+
+def send(c, img, finish=True, z=None, size=None):
+    """Returns the reply of ota_end (or the failing reply). z: the packed bytes to send instead of img (img is then the unpacked image)."""
+    data = z if z is not None else img
+    r = c.call("ota_begin", size=size if size is not None else len(img), **({"z": len(data)} if z is not None else {}))
     if not r.get("ok"):
         return r
     off = 0
-    while off < len(img):
-        r = c.call("ota_chunk", o=off, d=base64.b64encode(img[off:off + CHUNK]).decode())
+    while off < len(data):
+        r = c.call("ota_chunk", o=off, d=base64.b64encode(data[off:off + CHUNK]).decode())
         if not r.get("ok"):
             return r
         off = r["next"]
@@ -55,9 +62,10 @@ def main():
     check("the firmware supports updates", bool(info.get("ota")) and info.get("chip") == "esp32c3")
     before = snapshot(c)
     img = open(sys.argv[2], "rb").read()
-    if mode == "update":
+    if mode in ("update", "updatez"):
         want = sys.argv[3]
-        r = send(c, img)
+        check("the board can unpack", mode == "update" or info.get("z") == 1)
+        t0 = time.time(); r = send(c, img, z=pack(img) if mode == "updatez" else None); print("  sent in %.1f s" % (time.time() - t0))
         check("the update is accepted", r.get("ok"), r)
         c.close()
         time.sleep(30)   # do not touch the port before the new image has confirmed itself (20 s): opening it resets the board, and an unconfirmed image is then rolled back
@@ -67,6 +75,18 @@ def main():
         check("stored signals and rules are unchanged", snapshot(c) == before)
         c.close(); c = Capsule(port)   # opening the port resets the board once more: it must come back on the same image (now confirmed)
         check("still running it after a reset, so it was confirmed", c.call("info").get("fw") == want)
+    elif mode == "refusez":
+        z = pack(img)
+        bad = bytearray(z); bad[len(bad) // 2] ^= 0xFF
+        r = send(c, img, z=bytes(bad)); check("a damaged packed stream is refused (during the transfer or at the end)", not r.get("ok"), r)
+        c.call("ota_abort")
+        r = send(c, img, z=z[: len(z) // 2]); check("a packed stream that stops early is refused at the end", not r.get("ok"), r)
+        r = send(c, img, z=z, size=len(img) - 1000); check("a packed stream that unpacks to more than announced is refused", not r.get("ok"), r)
+        r = send(c, img, z=z, size=len(img) + 1000); check("a packed stream that unpacks to less than announced is refused", not r.get("ok"), r)
+        wrong = bytearray(img); wrong[12] = 9; r = send(c, bytes(wrong), z=pack(bytes(wrong))); check("a packed image for another chip is refused", not r.get("ok"), r)
+        r = c.call("ota_begin", size=len(img), z=len(img) * 2); check("a packed size far above the image size is refused", not r.get("ok"), r)
+        c.call("ota_abort")
+        check("the board still runs the same firmware and data", c.call("info").get("fw") == info["fw"] and snapshot(c) == before)
     elif mode == "refuse":
         wrong = bytearray(img); wrong[12] = 9
         r = send(c, bytes(wrong)); check("an image for another chip (S3) is refused with the first block", not r.get("ok"), r)

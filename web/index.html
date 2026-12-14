@@ -658,12 +658,12 @@ class MockLink extends Link {
     const sg = id => S.sigs.find(x => x.id === id);
     switch (m.cmd) {
       case "ping": return ok();
-      case "ota_begin": if (!(m.size > 0 && m.size <= 1507328)) return err("bad size"); this.ota = { size: m.size, next: 0, got: [] }; return ok({ next: 0 });
+      case "ota_begin": if (!(m.size > 0 && m.size <= 1507328)) return err("bad size"); this.ota = { size: m.z || m.size, unpacked: m.z ? m.size : 0, next: 0, got: [] }; return ok({ next: 0 });
       case "ota_chunk": { const o = this.ota; if (!o) return err("no update running"); if (m.o !== o.next) return this.emit({ q: m.q, ok: false, err: "out of order", next: o.next }); if (this.dropNext) { this.dropNext = false; return; }
         const bin = atob(m.d); o.got.push(bin); o.next += bin.length; return ok({ next: o.next }); }
-      case "ota_end": { const o = this.ota; if (!o) return err("no update running"); if (o.next !== o.size) return err("not all bytes arrived"); this.otaDone = o.got.join(""); this.ota = null; return ok(); }
+      case "ota_end": { const o = this.ota; if (!o) return err("no update running"); if (o.next !== o.size) return err("not all bytes arrived"); this.otaDone = o.got.join(""); this.otaUnpacked = o.unpacked; this.ota = null; return ok(); }
       case "ota_abort": this.ota = null; return ok();
-      case "info": return ok({ access: this.header ? 1 : 0, fw: "demo", name: S.name, heap: 90000, minheap: 85000, up: Math.round(performance.now() / 1000), layer: S.layer, rec: S.rec ? 1 : 0, ns: S.sigs.length, nr: S.rules.length, nd: S.devs.length, drafts: S.sigs.filter(x => x.st === 0).length, dedupe: S.dedupe, mtu: 512, chip: "esp32c3", ota: 1507328, nvs: { used: 500 + S.sigs.length * 4, free: 31700, total: 32256 }, max: { sig: 96, rule: 48, dev: 16, raw: 1200, act: 8 } });
+      case "info": return ok({ access: this.header ? 1 : 0, fw: "demo", name: S.name, heap: 90000, minheap: 85000, up: Math.round(performance.now() / 1000), layer: S.layer, rec: S.rec ? 1 : 0, ns: S.sigs.length, nr: S.rules.length, nd: S.devs.length, drafts: S.sigs.filter(x => x.st === 0).length, dedupe: S.dedupe, mtu: 512, chip: "esp32c3", ota: 1507328, z: 1, nvs: { used: 500 + S.sigs.length * 4, free: 31700, total: 32256 }, max: { sig: 96, rule: 48, dev: 16, raw: 1200, act: 8 } });
       case "list": return ok({ layer: S.layer, dev: S.devs, sig: S.sigs, rule: S.rules });
       case "get": { const s = sg(m.id); return s ? ok({ ...s, raw: this.raw.get(s.id) }) : err("no such signal"); }
       case "frame": { const f = m.seq ? S.ring.find(x => x.seq === m.seq) : S.ring[S.ring.length - 1]; return f ? ok(f) : err("no such frame"); }
@@ -1495,14 +1495,14 @@ async function otaLatest() {
 }
 function otaPaint(text, pct) { ota.text = text; ota.pct = pct; paintOta(); }
 /* Sends an image (Uint8Array). Resends from the point the capsule says it has reached when a chunk gets lost. */
-async function otaSend(img, version) {
-  const I = S.info || {};
-  if (img.length < 64 || img[0] !== 0xE9 || (img[12] | (img[13] << 8)) !== OTA_CHIP) throw new Error(t("This file is not a firmware image for this capsule (ESP32-C3)."));
-  if (img.length > I.ota) throw new Error(t("The image is larger than the update slot."));
+async function otaSend(img, version, unpacked) {   /* img: the bytes to send. unpacked: given when img is raw deflate of an image of that many bytes (the capsule unpacks it) */
+  const I = S.info || {}, size = unpacked || img.length;
+  if (!unpacked && (img.length < 64 || img[0] !== 0xE9 || (img[12] | (img[13] << 8)) !== OTA_CHIP)) throw new Error(t("This file is not a firmware image for this capsule (ESP32-C3)."));
+  if (size > I.ota) throw new Error(t("The image is larger than the update slot."));
   if (version && !confirm(t("Send firmware {v} to this capsule?", { v: version }))) return;
   ota.busy = true;
   try {
-    await S.dev.call("ota_begin", { size: img.length });
+    await S.dev.call("ota_begin", unpacked ? { size, z: img.length } : { size });
     let off = 0, tries = 0;
     while (off < img.length) {
       otaPaint(t("Sending {pct}%", { pct: Math.floor(100 * off / img.length) }), off / img.length);
@@ -1530,11 +1530,13 @@ async function otaFromSite() {
   try {
     const f = L.images && L.images.esp32c3 ? L.images.esp32c3 : null;
     if (!f) throw new Error("no image for this chip");
-    const r = await fetch("firmware/" + f.file, { cache: "no-store" });
+    const packed = f.z && (S.info || {}).z ? f.z : null;   /* a packed copy is about 40% smaller: faster over Bluetooth. Only for a capsule that can unpack it */
+    const g = packed || f;
+    const r = await fetch("firmware/" + g.file, { cache: "no-store" });
     if (!r.ok) throw new Error("download failed (" + r.status + ")");
     const buf = await r.arrayBuffer();
-    if (f.sha256 && hex(await crypto.subtle.digest("SHA-256", buf)) !== f.sha256) throw new Error(t("The downloaded file does not match its checksum."));
-    await otaSend(new Uint8Array(buf), L.version);
+    if (g.sha256 && hex(await crypto.subtle.digest("SHA-256", buf)) !== g.sha256) throw new Error(t("The downloaded file does not match its checksum."));
+    await otaSend(new Uint8Array(buf), L.version, packed ? f.size : 0);
   } catch (e) { toast(t("Update failed: {e}", { e: e.message || e }), true); otaPaint("", -1); }
 }
 async function otaFromFile(file) {

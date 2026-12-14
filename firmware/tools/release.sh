@@ -11,12 +11,17 @@ out=$HOME/.cache/ircapsule; mkdir -p "$out/release"
 sed -i "s|^#define FW_VERSION \"[^\"]*\"|#define FW_VERSION \"$ver\"|" firmware/main/proto.c
 echo "== building $ver"
 bash -c '. "$HOME/.espressif/v6.1/esp-idf/export.sh" >/dev/null 2>&1; cd firmware && idf.py -B "$0/build" -D SDKCONFIG="$0/sdkconfig" build >/dev/null && python -m esptool --chip esp32c3 merge-bin -o "$0/release/ir_capsule-esp32c3-factory-'"$ver"'.bin" --flash-mode dio --flash-size 4MB --flash-freq 80m 0x0 "$0/build/bootloader/bootloader.bin" 0x8000 "$0/build/partition_table/partition-table.bin" 0x10a000 "$0/build/ota_data_initial.bin" 0x110000 "$0/build/ir_capsule.bin" >/dev/null' "$out"
-mkdir -p web/firmware; rm -f web/firmware/*.bin
+mkdir -p web/firmware; rm -f web/firmware/*.bin web/firmware/*.z
 cp "$out/build/ir_capsule.bin" web/firmware/ir_capsule-esp32c3.bin
 python3 - "$ver" <<'P'
 import datetime, hashlib, json, sys
 b = open('web/firmware/ir_capsule-esp32c3.bin', 'rb').read()
-json.dump({"version": sys.argv[1], "date": datetime.date.today().isoformat(), "images": {"esp32c3": {"file": "ir_capsule-esp32c3.bin", "size": len(b), "sha256": hashlib.sha256(b).hexdigest()}}}, open('web/firmware/latest.json', 'w'), indent=1)
+import zlib
+c = zlib.compressobj(9, zlib.DEFLATED, -12); z = c.compress(b) + c.flush()   # raw deflate, 4 KB window: what the capsule unpacks while receiving (ota.c)
+d = zlib.decompressobj(-12); assert d.decompress(z) + d.flush() == b
+open('web/firmware/ir_capsule-esp32c3.bin.z', 'wb').write(z)
+json.dump({"version": sys.argv[1], "date": datetime.date.today().isoformat(), "images": {"esp32c3": {"file": "ir_capsule-esp32c3.bin", "size": len(b), "sha256": hashlib.sha256(b).hexdigest(),
+  "z": {"file": "ir_capsule-esp32c3.bin.z", "size": len(z), "sha256": hashlib.sha256(z).hexdigest()}}}}, open('web/firmware/latest.json', 'w'), indent=1)
 open('web/firmware/latest.json', 'a').write('\n')
 P
 bash firmware/tools/ota_page_test.sh | tail -3

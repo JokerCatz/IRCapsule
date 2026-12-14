@@ -22,7 +22,7 @@
 #include "ui_store.h"
 #include "mbedtls/base64.h"
 
-#define FW_VERSION "0.3.0"
+#define FW_VERSION "0.3.1"
 #define LINE_MAX_LEN 12288
 
 volatile int g_ble_mtu = 23;
@@ -72,7 +72,7 @@ static void cmd_info(tr_id_t tr, long q)
     out_printf(&o, "{\"q\":%ld,\"ok\":true,\"fw\":\"%s\",\"name\":", q, FW_VERSION);
     out_jstr(&o, g_meta.device_name[0] ? g_meta.device_name : "IRCapsule");
     out_printf(&o, ",\"heap\":%u,\"minheap\":%u,\"up\":%lld,\"layer\":%u,\"rec\":%d,\"ns\":%d,\"nr\":%d,\"nd\":%d,\"drafts\":%d,"
-                   "\"access\":%d,\"dedupe\":%u,\"mtu\":%d,\"chip\":\"esp32c3\",\"ota\":%u,\"nvs\":{\"used\":%u,\"free\":%u,\"total\":%u},"
+                   "\"access\":%d,\"dedupe\":%u,\"mtu\":%d,\"chip\":\"esp32c3\",\"ota\":%u,\"z\":1,\"nvs\":{\"used\":%u,\"free\":%u,\"total\":%u},"
                    "\"max\":{\"sig\":%d,\"rule\":%d,\"dev\":%d,\"raw\":%d,\"act\":%d}}",
                (unsigned)esp_get_free_heap_size(), (unsigned)esp_get_minimum_free_heap_size(),
                (long long)(esp_timer_get_time() / 1000000), engine_layer(), engine_recording(), ns, nr, nd, ndr,
@@ -392,15 +392,17 @@ static void cmd_access(tr_id_t tr, long q, const char *line)
 /* ---------- firmware update ----------
  * ota_begin {size}  ota_chunk {o: offset, d: base64 of up to 2048 bytes} -> {next}  ota_end  ota_abort.
  * A chunk whose offset is not the next expected one is not written: the reply is an error that carries "next", so the page can resend. */
-static uint32_t s_ota_size, s_ota_next;
+static uint32_t s_ota_size, s_ota_next;   /* s_ota_size = bytes that will be sent (packed size if packed), s_ota_next = bytes received so far */
 
 static void cmd_ota_begin(tr_id_t tr, long q, const char *line)
 {
-    long size = 0;
+    long size = 0, z = 0;
     if (!js_int(line, "size", &size) || size <= 0 || (uint32_t)size > ota_max()) return reply_err(tr, q, "bad size");
-    if (ota_begin((uint32_t)size) != 0) return reply_err(tr, q, "cannot start the update");
-    s_ota_size = (uint32_t)size; s_ota_next = 0;
-    ilog("firmware update: %ld bytes", size);
+    js_int(line, "z", &z);   /* optional: the data is raw deflate (window <= 4 KB) of this many bytes */
+    if (z < 0 || z > size + size / 8 + 64) return reply_err(tr, q, "bad packed size");
+    if (ota_begin((uint32_t)size, z > 0) != 0) return reply_err(tr, q, "cannot start the update");
+    s_ota_size = (uint32_t)(z > 0 ? z : size); s_ota_next = 0;
+    ilog("firmware update: %ld bytes%s", size, z > 0 ? " (packed)" : "");
     reply_simple(tr, q, ",\"next\":0");
 }
 

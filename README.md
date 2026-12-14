@@ -106,12 +106,12 @@ the project's service id is not advertised, but the TV remote service has to be.
 
 **Device** tab → **Firmware update**. The page reads `firmware/latest.json` from its own site, compares it with the version on the capsule and
 offers **Download and update**. It downloads the image, checks its SHA-256, then sends it to the capsule over Bluetooth (or USB, the same commands)
-in small pieces: about 600 KB takes a few minutes, so keep the page open and the capsule close. The capsule writes it into the second app slot, checks it, and
+in small pieces. The image is sent packed (raw deflate, about 60% of 630 KB; the capsule unpacks it on the way), so keep the page open and the capsule close. The capsule writes it into the second app slot, checks it, and
 only then restarts into it. Signals, rules, remotes and pairing stay. If the new firmware does not come up (Bluetooth within 20 s) the capsule returns to
 the old one at the next reset, so unplugging and replugging is the way out of a bad update.
 
 By hand: download `ir_capsule-esp32c3.bin` (not the *factory* file) from the [Releases page](https://github.com/JokerCatz/IRCapsule/releases) and use **Update from a file…**.
-The page refuses a file that is not an ESP32-C3 image. There is no password for updates: whoever can reach the capsule over Bluetooth with the access header (or
+A file you choose is sent as it is (not packed). The page refuses a file that is not an ESP32-C3 image. There is no password for updates: whoever can reach the capsule over Bluetooth with the access header (or
 plug a cable into it) can replace its firmware, in line with "physical access is ownership".
 
 **One-time step for boards flashed before 0.3.0:** those have a single app slot and cannot update themselves. Flash once over USB with the new partition table

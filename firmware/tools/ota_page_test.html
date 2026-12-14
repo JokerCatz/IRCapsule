@@ -18,6 +18,7 @@ async function open(lang) {
 const vn = (a, b) => w.eval(`verNewer(${JSON.stringify(a)}, ${JSON.stringify(b)})`);
 const latest = await (await fetch('firmware/latest.json')).json();
 const img = new Uint8Array(await (await fetch('firmware/' + latest.images.esp32c3.file)).arrayBuffer());
+const unpack = async (str) => { const u8 = Uint8Array.from(str, (c) => c.charCodeAt(0)); const r = new Blob([u8]).stream().pipeThrough(new DecompressionStream('deflate-raw')); return new Uint8Array(await new Response(r).arrayBuffer()); };
 const waitIdle = async (ms) => { for (let i = 0; i < ms / 100 && (S.ota.busy || S.ota.text); i++) await sleep(100); };
 const text = () => d.getElementById('ota-card') ? d.getElementById('ota-card').textContent : '';
 const toastText = () => [...d.querySelectorAll('.chip')].map((e) => e.textContent).join('|');
@@ -32,13 +33,16 @@ try {
   ok(S.ota.busy, 'the transfer is running');
   await waitIdle(60000);
   const got = mock.otaDone;
-  ok(!!got && got.length === img.length && [...got].every((c, i) => c.charCodeAt(0) === img[i]), `the capsule received exactly the image (${img.length} bytes)`);
+  const un = await unpack(got);
+  ok(un.length === img.length && un.every((c, i) => c === img[i]), `what the capsule received unpacks to exactly the image (${img.length} bytes)`);
   ok(S.dev === null && /Updated/.test(toastText()), 'the page lets go of the capsule and says to connect again');
+  ok(mock.otaUnpacked === img.length && got.length < img.length * 0.7, `the packed copy was sent (${got.length} of ${img.length} bytes) and the capsule is told the unpacked size`);
 
   await open('en');
   const m2 = S.link; m2.dropNext = true;
   d.getElementById('ota-go').click(); await waitIdle(120000);
-  ok(!!m2.otaDone && m2.otaDone.length === img.length, 'a lost reply is recovered: the chunk is sent again');
+  const un2 = m2.otaDone ? await unpack(m2.otaDone) : new Uint8Array();
+  ok(un2.length === img.length && un2.every((c, i) => c === img[i]), 'a lost reply is recovered: the chunk is sent again');
 
   await open('en');
   const m3 = S.link; let msg = '';

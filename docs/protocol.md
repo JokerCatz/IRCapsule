@@ -67,7 +67,7 @@ used in a rule. Naming a draft and setting `state` to 1 makes it usable.
 | `cmd` | Arguments | Reply fields |
 |---|---|---|
 | `ping` | | |
-| `info` | | `fw`, `chip`, `ota` (size of the update slot in bytes, absent or 0 = this firmware cannot update itself), `name`, `heap`, `up`, `layer`, `rec`, `ns`, `nr`, `nd`, `drafts`, `access` (0/1), `dedupe`, `mtu`, `nvs{used,free,total}`, `max{…}` |
+| `info` | | `fw`, `chip`, `ota` (size of the update slot in bytes, absent or 0 = this firmware cannot update itself), `z` (1 = it can unpack a packed update), `name`, `heap`, `up`, `layer`, `rec`, `ns`, `nr`, `nd`, `drafts`, `access` (0/1), `dedupe`, `mtu`, `nvs{used,free,total}`, `max{…}` |
 | `list` | | `layer`, `dev[]`, `sig[]` (no raw), `rule[]` |
 | `get` | `id` | signal fields plus `raw` |
 | `frame` | `seq` (0 = newest of the last 6) | `seq`, `p`, `n`, `raw` |
@@ -91,7 +91,7 @@ used in a rule. Naming a draft and setting `state` to 1 makes it usable.
 | `set` | `name` (BLE name, after reboot), `dedupe` (ms) | |
 | `log` | | `log[]` of `{t,m}` |
 | `inject` | `raw` | Test helper: behave as if the receiver just heard these timings. |
-| `ota_begin` | `size` (bytes of the app image) | `next` (0). Starts a firmware update into the inactive app slot. Refused if `size` is 0 or larger than `info.ota` |
+| `ota_begin` | `size` (bytes of the app image), optional `z` | `next` (0). Starts a firmware update into the inactive app slot. Refused if `size` is 0 or larger than `info.ota`. With `z` (needs `info.z` = 1) the data that follows is the image as **raw deflate with a window of at most 4 KB** (zlib `wbits` -12), `z` bytes long; the capsule unpacks it while it arrives. The stream must end exactly at `size` bytes, otherwise `ota_end` refuses. Offsets and `next` then count packed bytes |
 | `ota_chunk` | `o` (offset), `d` (base64, up to 2048 bytes) | `next` (the offset it expects now). A chunk at any other offset is **not written**: `ok:false, err:"out of order"` plus `next`, so the client resends from there. The first block must be an image header for this chip (ESP32-C3), otherwise the transfer is dropped |
 | `ota_end` | | Checks the image (header and the SHA-256 the build appended); on success sets it as the next boot image, replies, and restarts about half a second later. A new image that does not bring Bluetooth up within 20 s is replaced by the previous one at the next reset (app rollback). `ok:false` with the transfer dropped otherwise |
 | `ota_abort` | | Drops a running transfer |
