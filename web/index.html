@@ -480,7 +480,9 @@ function describe(r) {
 /* ---------- links ---------- */
 class Link {
   constructor() { this.onLine = () => {}; this.onClose = () => {}; this.chain = Promise.resolve(); this.chunk = 20; this.name = ""; }
-  send(line) { this.chain = this.chain.then(() => this._write(line + "\n")); return this.chain; }   // one whole line at a time
+  // one GATT operation at a time (Chrome on Android fails a write that starts while another is running); one failed write must not poison the ones after it
+  queue(fn) { const p = this.chain.catch(() => {}).then(fn); this.chain = p; return p; }
+  send(line) { return this.queue(() => this._write(line + "\n")); }
 }
 /* ---------- Bluetooth access header ---------- */
 /* What this browser remembers: h = access header, n = Bluetooth name. Both can come from the URL fragment
@@ -586,7 +588,8 @@ class BleLink extends Link {
     for (let i = 0; i < b.length; i += 600) await this._pieces(enc.encode("~" + await this.channel.seal(b.slice(i, i + 600)) + "\n"));
   }
   /* One binary frame ([offset][bytes]) to the firmware data characteristic: no JSON, no base64, no encryption layer. Without response where the browser allows it. */
-  async writeBin(frame) {   // with a reply: slower than "without response" but Chrome/BlueZ/Android cannot flood the radio queue (that gave "GATT operation failed")
+  writeBin(frame) { return this.queue(() => this._writeBin(frame)); }
+  async _writeBin(frame) {   // with a reply: slower than "without response" but Chrome/BlueZ/Android cannot flood the radio queue (that gave "GATT operation failed")
     try { await this.otac.writeValueWithResponse(frame); }
     catch (e) { await new Promise(r => setTimeout(r, 150)); await this.otac.writeValueWithResponse(frame); }   // once more, then the caller falls back
   }
@@ -1068,7 +1071,8 @@ function showTv(next) {
   if (S.tab === "device" && $("#tv-card")) $("#tv-card").replaceWith(tvCard());   // in place: other inputs keep their text
   else if (S.tab === "remotes") render();
 }
-setInterval(() => { if (S.dev && (S.tab === "remotes" || S.tab === "device")) pollTv(); }, 2000);
+setInterval(() => { if (S.ota && S.ota.busy) return;   // no background traffic while firmware is being sent
+  if (S.dev && (S.tab === "remotes" || S.tab === "device")) pollTv(); }, 2000);
 async function tvOp(op) {                  // the reply already carries the new state: show it, do not wait for a poll
   const dev = S.dev, r = await act(dev.call("tv", { op }));
   tvSeq++;
@@ -1505,7 +1509,7 @@ const verNewer = (a, b) => {
 };
 const hex = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("");
 const b64 = u8 => { let s = ""; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
-const ota = S.ota = { latest: undefined, asked: false, busy: false, pct: -1, text: "" };
+const ota = S.ota = { where: "", latest: undefined, asked: false, busy: false, pct: -1, text: "" };
 async function otaLatest() {
   try { const r = await fetch("firmware/latest.json", { cache: "no-store", signal: AbortSignal.timeout(4000) }); if (!r.ok) throw 0; ota.latest = await r.json(); }
   catch (e) { ota.latest = null; }
@@ -1518,7 +1522,7 @@ async function otaSend(img, version, unpacked) {   /* img: the bytes to send. un
   if (!unpacked && (img.length < 64 || img[0] !== 0xE9 || (img[12] | (img[13] << 8)) !== OTA_CHIP)) throw new Error(t("This file is not a firmware image for this capsule (ESP32-C3)."));
   if (size > I.ota) throw new Error(t("The image is larger than the update slot."));
   if (version && !confirm(t("Send firmware {v} to this capsule?", { v: version }))) return;
-  ota.busy = true;
+  ota.busy = true; ota.where = "begin";
   try {
     await S.dev.call("ota_begin", unpacked ? { size, z: img.length } : { size });
     let off = 0, tries = 0;
@@ -1532,9 +1536,10 @@ async function otaSend(img, version, unpacked) {   /* img: the bytes to send. un
         for (let p = off; p < end; p += per) {
           const part = img.subarray(p, Math.min(end, p + per)), frame = new Uint8Array(4 + part.length);
           frame[0] = p & 255; frame[1] = (p >> 8) & 255; frame[2] = (p >> 16) & 255; frame[3] = (p >>> 24) & 255; frame.set(part, 4);
-          await S.link.writeBin(frame);
+          ota.where = "bin @" + p; await S.link.writeBin(frame);
         }
         let next = off;
+        ota.where = "pos @" + off;
         let same = 0;
         for (let k = 0; k < 40 && same < 3; k++) {   // frames still being written, or one was lost (then the capsule's position stops short of `end`)
           const prev = next; next = (await S.dev.call("ota_pos", {}, 15000)).next; if (next >= end) break;
@@ -1548,11 +1553,12 @@ async function otaSend(img, version, unpacked) {   /* img: the bytes to send. un
     } catch (e) {
       // the binary characteristic would not take data: go on over the normal JSON path from wherever the capsule is
       if (!(S.link && S.link.otac) || /capsule (went back|stopped)/.test(e.message)) throw e;
-      S.link.otac = null;
+      S.link.otac = null; ota.where = "fallback @" + off;
       off = (await S.dev.call("ota_pos", {}, 15000)).next;
     }
     while (off < img.length) {
       otaPaint(t("Sending {pct}%", { pct: Math.floor(100 * off / img.length) }), off / img.length);
+      ota.where = "chunk @" + off;
       try { const r = await S.dev.call("ota_chunk", { o: off, d: b64(img.subarray(off, off + OTA_CHUNK)) }, 15000); off = r.next; tries = 0; }
       catch (e) {
         if (e.reply && typeof e.reply.next === "number" && tries++ < 5) { off = e.reply.next; continue; }   // the capsule says where it is
@@ -1567,7 +1573,7 @@ async function otaSend(img, version, unpacked) {   /* img: the bytes to send. un
     disconnected();
   } catch (e) {
     try { await S.dev.call("ota_abort"); } catch (_) {}
-    toast(t("Update failed: {e}", { e: e.message || e }), true);
+    toast(t("Update failed: {e}", { e: (e.message || e) + (ota.where ? " [" + ota.where + "]" : "") }), true);   // where = the step and byte position it died at
     throw e;
   } finally { ota.busy = false; otaPaint("", -1); }
 }
