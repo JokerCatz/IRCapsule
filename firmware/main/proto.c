@@ -23,7 +23,7 @@
 #include "ui_store.h"
 #include "mbedtls/base64.h"
 
-#define FW_VERSION "0.3.6"
+#define FW_VERSION "0.4.0"
 #define LINE_MAX_LEN 12288
 
 volatile int g_ble_mtu = 23;

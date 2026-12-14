@@ -1,0 +1,16 @@
+{
+ "version": "0.4.0",
+ "date": "2026-12-15",
+ "images": {
+  "esp32c3": {
+   "file": "ir_capsule-esp32c3.bin",
+   "size": 631984,
+   "sha256": "10daaf8bac91186babd289bdcdfbce1965f523ab2e08928b5f80555c6226c980",
+   "z": {
+    "file": "ir_capsule-esp32c3.bin.z",
+    "size": 377940,
+    "sha256": "06b3a694598d2533f42b8c43987684c25aa0ef8fd2c69d602c0db9018e2b569f"
+   }
+  }
+ }
+}
