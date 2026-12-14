@@ -1528,7 +1528,7 @@ async function otaSend(img, version, unpacked) {   /* img: the bytes to send. un
     let off = 0, tries = 0;
     if (S.link && S.link.binOk && I.bin) try {
       /* binary: frames of [offset u32][bytes] without a reply each; after every window ask how far the capsule is and continue from there (a lost frame is just resent) */
-      const per = Math.max(16, S.link.chunk - 4), WINDOW = 4000;
+      const per = Math.max(16, S.link.chunk - 4), WINDOW = per * 11;   // 11 frames: fits the capsule's 12-slot queue, no tiny last frame
       let stuck = 0;
       while (off < img.length) {
         const end = Math.min(img.length, off + WINDOW);
@@ -1541,9 +1541,9 @@ async function otaSend(img, version, unpacked) {   /* img: the bytes to send. un
         let next = off;
         ota.where = "pos @" + off;
         let same = 0;
-        for (let k = 0; k < 40 && same < 3; k++) {   // frames still being written, or one was lost (then the capsule's position stops short of `end`)
+        for (let k = 0; k < 120 && same < 8; k++) {   // frames still being written, or one was lost (then the capsule's position stops short of `end`)
           const prev = next; next = (await S.dev.call("ota_pos", {}, 15000)).next; if (next >= end) break;
-          same = next === prev ? same + 1 : 0; await new Promise(r => setTimeout(r, 100));
+          same = next === prev ? same + 1 : 0; await new Promise(r => setTimeout(r, 30));
         }
         if (next < off) throw new Error("the capsule went back");
         stuck = next === off ? stuck + 1 : 0;
