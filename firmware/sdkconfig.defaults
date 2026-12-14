@@ -21,3 +21,5 @@ CONFIG_BT_NIMBLE_MSYS_1_BLOCK_COUNT=24
 # the access handshake runs in the host task
 CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE=6144
 CONFIG_LOG_DEFAULT_LEVEL_ERROR=y
+# a new image that does not come up is replaced by the previous one at the next reset
+CONFIG_APP_ROLLBACK_ENABLE=y

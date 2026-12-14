@@ -102,6 +102,23 @@ recordings; setting it over a still-open Bluetooth link sends it unencrypted tha
 scanning, occupying connections, pairing or jamming. To be less obvious, give the capsule your own Bluetooth name;
 the project's service id is not advertised, but the TV remote service has to be.
 
+## Firmware updates
+
+**Device** tab → **Firmware update**. The page reads `firmware/latest.json` from its own site, compares it with the version on the capsule and
+offers **Download and update**. It downloads the image, checks its SHA-256, then sends it to the capsule over Bluetooth (or USB, the same commands)
+in small pieces: about 600 KB takes a few minutes, so keep the page open and the capsule close. The capsule writes it into the second app slot, checks it, and
+only then restarts into it. Signals, rules, remotes and pairing stay. If the new firmware does not come up (Bluetooth within 20 s) the capsule returns to
+the old one at the next reset, so unplugging and replugging is the way out of a bad update.
+
+By hand: download `ir_capsule-esp32c3.bin` (not the *factory* file) from the [Releases page](https://github.com/JokerCatz/IRCapsule/releases) and use **Update from a file…**.
+The page refuses a file that is not an ESP32-C3 image. There is no password for updates: whoever can reach the capsule over Bluetooth with the access header (or
+plug a cable into it) can replace its firmware, in line with "physical access is ownership".
+
+**One-time step for boards flashed before 0.3.0:** those have a single app slot and cannot update themselves. Flash once over USB with the new partition table
+(the data partition keeps its place, so signals and rules survive, but make a backup first): from `firmware/`, `idf.py build`, then the
+`write-flash` line `idf.py build` prints, which writes the bootloader, the partition table, `otadata` and the app but **not** the data partition. Or write the
+`ir_capsule-esp32c3-factory-VERSION.bin` of a release at address 0, which also keeps nothing: it is a blank-board image. From then on updates come from the page.
+
 ## Backup and restore
 
 **Device** tab. **Export backup** saves signals (drafts included), waveforms, rules, devices, custom remotes
@@ -153,6 +170,8 @@ idf.py set-target esp32c3
 idf.py build
 idf.py -p /dev/ttyACM0 flash        # the C3 USB-Serial/JTAG port; no BOOT button needed
 ```
+
+Releases are made with `firmware/tools/release.sh VERSION [--publish]` (builds outside the repository in `~/.cache/ircapsule`, writes `web/firmware/` for the page). `firmware/tools/ota_check.py` and `firmware/tools/ota_page_test.sh` test the update over USB and in the page.
 
 Prefer a stable `/dev/serial/by-id/...` path if several boards are plugged in. Opening a board's
 serial port from esptool or pyserial can reset it, so be careful when sharing a machine with other

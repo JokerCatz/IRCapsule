@@ -1,4 +1,8 @@
+# 4 MB flash, two app slots (updates over Bluetooth / USB). The NVS partition keeps its place and size, so a board that
+# had the older single-app table keeps its signals, rules and pairing when only the table, bootloader and app are rewritten.
 # Name,   Type, SubType, Offset,   Size
 nvs,      data, nvs,     0x9000,   0x100000
 phy_init, data, phy,     0x109000, 0x1000
-factory,  app,  factory, 0x110000, 0x180000
+otadata,  data, ota,     0x10A000, 0x2000
+ota_0,    app,  ota_0,   0x110000, 0x170000
+ota_1,    app,  ota_1,   0x280000, 0x170000

@@ -320,6 +320,28 @@ const I18N = {
   "Device log": ["裝置紀錄", "设备记录"],
   "Clear": ["清除", "清除"],
   "Firmware": ["韌體", "固件"],
+  "Firmware update": ["韌體更新", "固件更新"],
+  "This board": ["這塊板子", "这块板子"],
+  "Newest": ["最新版本", "最新版本"],
+  "Up to date.": ["已是最新版本。", "已是最新版本。"],
+  "Download and update to {v}": ["下載並更新到 {v}", "下载并更新到 {v}"],
+  "Or choose a file": ["或選擇檔案", "或选择文件"],
+  "Update from a file…": ["從檔案更新…", "从文件更新…"],
+  "Could not check for a newer version (no network, or the page is opened as a file).": ["無法檢查新版本（沒有網路，或這個頁面是用檔案開啟的）。", "无法检查新版本（没有网络，或这个页面是用文件打开的）。"],
+  "How it works": ["運作方式", "运作方式"],
+  "The page downloads the new firmware and sends it to the capsule over Bluetooth (or USB). The capsule writes it next to the running one and only switches after checking it. Your signals, rules and settings stay. Keep this page open and the capsule close by; it takes a few minutes.": ["網頁會下載新韌體，並透過藍牙（或 USB）傳給 IR Capsule。它會寫到另一個空位，檢查通過後才切換。你的訊號、規則和設定都會保留。傳輸期間請保持頁面開啟，並讓 IR Capsule 靠近，大約需要幾分鐘。", "网页会下载新固件，并通过蓝牙（或 USB）传给 IR Capsule。它会写到另一个空位，检查通过后才切换。你的信号、规则和设置都会保留。传输期间请保持页面打开，并让 IR Capsule 靠近，大约需要几分钟。"],
+  "If the new firmware does not start, the capsule returns to the old one by itself at the next restart (unplug and plug in again).": ["如果新韌體沒有正常啟動，下次重新啟動時 IR Capsule 會自己退回舊版（拔掉再插上即可）。", "如果新固件没有正常启动，下次重新启动时 IR Capsule 会自己退回旧版（拔掉再插上即可）。"],
+  "Manual way: download the .bin of the newest release from GitHub (Releases page), then choose it with “Update from a file…”.": ["手動方式：到 GitHub 的 Releases 頁面下載最新版的 .bin，再用「從檔案更新…」選它。", "手动方式：到 GitHub 的 Releases 页面下载最新版的 .bin，再用“从文件更新…”选它。"],
+  "This firmware cannot update itself. Connect it with a USB cable once and flash the newest firmware (see the README); later updates then work from this page.": ["這版韌體還不能自己更新。請用 USB 線連接一次，刷入最新的韌體（見 README），之後就能從這個頁面更新。", "这版固件还不能自己更新。请用 USB 线连接一次，刷入最新的固件（见 README），之后就能从这个页面更新。"],
+  "Downloading…": ["下載中…", "下载中…"],
+  "Sending {pct}%": ["傳送中 {pct}%", "传送中 {pct}%"],
+  "Checking and restarting…": ["檢查並重新啟動中…", "检查并重新启动中…"],
+  "Updated. The capsule is restarting: connect again in about 10 seconds.": ["更新完成。IR Capsule 正在重新啟動，約 10 秒後請重新連線。", "更新完成。IR Capsule 正在重新启动，约 10 秒后请重新连线。"],
+  "This file is not a firmware image for this capsule (ESP32-C3).": ["這個檔案不是這台 IR Capsule（ESP32-C3）用的韌體映像。", "这个文件不是这台 IR Capsule（ESP32-C3）用的固件映像。"],
+  "The image is larger than the update slot.": ["映像比更新空位還大。", "映像比更新空位还大。"],
+  "The downloaded file does not match its checksum.": ["下載的檔案和它的校驗碼不符。", "下载的文件和它的校验码不符。"],
+  "Update failed: {e}": ["更新失敗：{e}", "更新失败：{e}"],
+  "Send firmware {v} to this capsule?": ["要把韌體 {v} 傳給這台 IR Capsule 嗎？", "要把固件 {v} 传给这台 IR Capsule 吗？"],
   "Free heap": ["可用記憶體", "可用内存"],
   "Storage": ["儲存空間", "存储空间"],
   "Uptime": ["運作時間", "运行时间"],
@@ -636,7 +658,12 @@ class MockLink extends Link {
     const sg = id => S.sigs.find(x => x.id === id);
     switch (m.cmd) {
       case "ping": return ok();
-      case "info": return ok({ access: this.header ? 1 : 0, fw: "demo", name: S.name, heap: 90000, minheap: 85000, up: Math.round(performance.now() / 1000), layer: S.layer, rec: S.rec ? 1 : 0, ns: S.sigs.length, nr: S.rules.length, nd: S.devs.length, drafts: S.sigs.filter(x => x.st === 0).length, dedupe: S.dedupe, mtu: 512, nvs: { used: 500 + S.sigs.length * 4, free: 31700, total: 32256 }, max: { sig: 96, rule: 48, dev: 16, raw: 1200, act: 8 } });
+      case "ota_begin": if (!(m.size > 0 && m.size <= 1507328)) return err("bad size"); this.ota = { size: m.size, next: 0, got: [] }; return ok({ next: 0 });
+      case "ota_chunk": { const o = this.ota; if (!o) return err("no update running"); if (m.o !== o.next) return this.emit({ q: m.q, ok: false, err: "out of order", next: o.next }); if (this.dropNext) { this.dropNext = false; return; }
+        const bin = atob(m.d); o.got.push(bin); o.next += bin.length; return ok({ next: o.next }); }
+      case "ota_end": { const o = this.ota; if (!o) return err("no update running"); if (o.next !== o.size) return err("not all bytes arrived"); this.otaDone = o.got.join(""); this.ota = null; return ok(); }
+      case "ota_abort": this.ota = null; return ok();
+      case "info": return ok({ access: this.header ? 1 : 0, fw: "demo", name: S.name, heap: 90000, minheap: 85000, up: Math.round(performance.now() / 1000), layer: S.layer, rec: S.rec ? 1 : 0, ns: S.sigs.length, nr: S.rules.length, nd: S.devs.length, drafts: S.sigs.filter(x => x.st === 0).length, dedupe: S.dedupe, mtu: 512, chip: "esp32c3", ota: 1507328, nvs: { used: 500 + S.sigs.length * 4, free: 31700, total: 32256 }, max: { sig: 96, rule: 48, dev: 16, raw: 1200, act: 8 } });
       case "list": return ok({ layer: S.layer, dev: S.devs, sig: S.sigs, rule: S.rules });
       case "get": { const s = sg(m.id); return s ? ok({ ...s, raw: this.raw.get(s.id) }) : err("no such signal"); }
       case "frame": { const f = m.seq ? S.ring.find(x => x.seq === m.seq) : S.ring[S.ring.length - 1]; return f ? ok(f) : err("no such frame"); }
@@ -1449,13 +1476,102 @@ function renderLogView() {
 }
 
 /* ---------- device tab ---------- */
+/* ---------- firmware update: the page fetches the newest image from its own site (firmware/latest.json) or takes a file, and sends it in chunks ---------- */
+const OTA_CHIP = 5, OTA_CHUNK = 1536;
+const verNum = v => String(v || "").split(".").map(x => parseInt(x, 10) || 0);
+const verNewer = (a, b) => { const x = verNum(a), y = verNum(b); for (let i = 0; i < Math.max(x.length, y.length); i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
+const hex = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("");
+const b64 = u8 => { let s = ""; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
+const ota = S.ota = { latest: undefined, asked: false, busy: false, pct: -1, text: "" };
+async function otaLatest() {
+  try { const r = await fetch("firmware/latest.json", { cache: "no-store", signal: AbortSignal.timeout(4000) }); if (!r.ok) throw 0; ota.latest = await r.json(); }
+  catch (e) { ota.latest = null; }
+  if (S.tab === "device") paintOta();
+}
+function otaPaint(text, pct) { ota.text = text; ota.pct = pct; paintOta(); }
+/* Sends an image (Uint8Array). Resends from the point the capsule says it has reached when a chunk gets lost. */
+async function otaSend(img, version) {
+  const I = S.info || {};
+  if (img.length < 64 || img[0] !== 0xE9 || (img[12] | (img[13] << 8)) !== OTA_CHIP) throw new Error(t("This file is not a firmware image for this capsule (ESP32-C3)."));
+  if (img.length > I.ota) throw new Error(t("The image is larger than the update slot."));
+  if (version && !confirm(t("Send firmware {v} to this capsule?", { v: version }))) return;
+  ota.busy = true;
+  try {
+    await S.dev.call("ota_begin", { size: img.length });
+    let off = 0, tries = 0;
+    while (off < img.length) {
+      otaPaint(t("Sending {pct}%", { pct: Math.floor(100 * off / img.length) }), off / img.length);
+      try { const r = await S.dev.call("ota_chunk", { o: off, d: b64(img.subarray(off, off + OTA_CHUNK)) }, 15000); off = r.next; tries = 0; }
+      catch (e) {
+        if (e.reply && typeof e.reply.next === "number" && tries++ < 5) { off = e.reply.next; continue; }   // the capsule says where it is
+        if (/timeout/.test(e.message) && tries++ < 3) continue;
+        throw e;
+      }
+    }
+    otaPaint(t("Checking and restarting…"), 1);
+    await S.dev.call("ota_end", {}, 30000);
+    toast(t("Updated. The capsule is restarting: connect again in about 10 seconds."));
+    if (S.link && S.link.close) S.link.close();
+    disconnected();
+  } catch (e) {
+    try { await S.dev.call("ota_abort"); } catch (_) {}
+    toast(t("Update failed: {e}", { e: e.message || e }), true);
+    throw e;
+  } finally { ota.busy = false; otaPaint("", -1); }
+}
+async function otaFromSite() {
+  const L = ota.latest;
+  otaPaint(t("Downloading…"), -1);
+  try {
+    const f = L.images && L.images.esp32c3 ? L.images.esp32c3 : null;
+    if (!f) throw new Error("no image for this chip");
+    const r = await fetch("firmware/" + f.file, { cache: "no-store" });
+    if (!r.ok) throw new Error("download failed (" + r.status + ")");
+    const buf = await r.arrayBuffer();
+    if (f.sha256 && hex(await crypto.subtle.digest("SHA-256", buf)) !== f.sha256) throw new Error(t("The downloaded file does not match its checksum."));
+    await otaSend(new Uint8Array(buf), L.version);
+  } catch (e) { toast(t("Update failed: {e}", { e: e.message || e }), true); otaPaint("", -1); }
+}
+async function otaFromFile(file) {
+  try { await otaSend(new Uint8Array(await file.arrayBuffer()), ""); } catch (e) { /* shown by otaSend */ }
+}
+function otaCard() {
+  const I = S.info || {}, L = ota.latest, newer = L && verNewer(L.version, I.fw);
+  const box = h("div", { class: "card", id: "ota-card" }, h("h2", null, t("Firmware update")));
+  box.append(h("div", { class: "grid2" },
+    h("div", null, h("div", { class: "muted" }, t("This board")), h("div", { class: "mono" }, I.fw || "?")),
+    h("div", null, h("div", { class: "muted" }, t("Newest")), h("div", { class: "mono", id: "ota-newest" }, L ? L.version : "…"))));
+  if (!I.ota) { box.append(h("p", { class: "muted", style: "max-width:78ch" }, t("This firmware cannot update itself. Connect it with a USB cable once and flash the newest firmware (see the README); later updates then work from this page."))); return box; }
+  const busy = ota.busy || ota.text;
+  if (L === null) box.append(h("p", { class: "muted" }, t("Could not check for a newer version (no network, or the page is opened as a file).")));
+  else if (L && !newer) box.append(h("p", { class: "muted" }, t("Up to date.")));
+  const row = h("div", { class: "row" });
+  if (newer) row.append(h("button", { class: "btn primary", id: "ota-go", disabled: !!busy, onclick: otaFromSite }, t("Download and update to {v}", { v: L.version })));
+  row.append(h("label", { class: "btn", style: "cursor:pointer" }, t("Update from a file…"), h("input", { type: "file", accept: ".bin,application/octet-stream", hidden: true, disabled: !!busy, id: "ota-file", onchange: e => { const f = e.target.files[0]; e.target.value = ""; if (f) otaFromFile(f); } })));
+  box.append(row, h("div", { id: "ota-progress", class: "row" }), h("details", null, h("summary", { class: "muted" }, t("How it works")),
+    h("p", { class: "muted", style: "max-width:78ch" }, t("The page downloads the new firmware and sends it to the capsule over Bluetooth (or USB). The capsule writes it next to the running one and only switches after checking it. Your signals, rules and settings stay. Keep this page open and the capsule close by; it takes a few minutes.")),
+    h("p", { class: "muted", style: "max-width:78ch" }, t("If the new firmware does not start, the capsule returns to the old one by itself at the next restart (unplug and plug in again).")),
+    h("p", { class: "muted", style: "max-width:78ch" }, t("Manual way: download the .bin of the newest release from GitHub (Releases page), then choose it with “Update from a file…”."))));
+  return box;
+}
+/* progress is painted in place: a full render would throw away the open page state during a transfer */
+function paintOta() {
+  const p = $("#ota-progress"), card = $("#ota-card");
+  if (!p || !card) { if (card && S.tab === "device") card.replaceWith(otaCard()); return; }
+  p.replaceChildren(...(ota.text ? [h("span", { class: "muted" }, ota.text), ...(ota.pct >= 0 ? [meter(ota.pct * 100, 100)] : [])] : []));
+  for (const el of card.querySelectorAll("#ota-go, #ota-file")) el.disabled = !!(ota.busy || ota.text);
+  if (!ota.busy && !ota.text) card.replaceWith(otaCard());
+}
+
 function meter(used, total) { return h("div", { class: "bar-meter" }, h("i", { style: "width:" + Math.min(100, 100 * used / total) + "%" })); }
 function renderDevice() {
   const I = S.info || {}, nvsUsed = I.nvs ? I.nvs.used : 0, nvsTotal = I.nvs ? I.nvs.total : 1;
   const nameIn = h("input", { value: I.name || "", maxlength: 23 }), dedupe = h("input", { type: "number", min: 0, max: 5000, value: I.dedupe, style: "width:100px" });
   const layerIn = h("input", { type: "number", min: 0, max: 15, value: S.layer, style: "width:70px" });
+  if (!ota.asked) { ota.asked = true; otaLatest(); }
   return [
     accessCard(),
+    otaCard(),
     h("div", { class: "card" }, h("h2", null, t("Device")),
       h("div", { class: "grid2" },
         h("div", null, h("div", { class: "muted" }, t("Firmware")), h("div", { class: "mono" }, I.fw), h("div", { class: "muted" }, I.name)),

@@ -10,6 +10,7 @@
 #include "ble.h"
 #include "engine.h"
 #include "ir_rmt.h"
+#include "ota.h"
 #include "proto.h"
 #include "store.h"
 #include "transport.h"
@@ -77,6 +78,7 @@ void app_main(void)
     proto_init();
     ESP_ERROR_CHECK(ir_init(IR_TX_GPIO, IR_RX_GPIO));
     ble_start();
+    ota_confirm_later(20000);   /* a freshly updated image that ran 20 s with Bluetooth up is kept */
 
     xTaskCreate(usb_rx_task, "usb_rx", 4096, NULL, 4, NULL);
     xTaskCreate(capture_task, "capture", 6144, NULL, 5, NULL);

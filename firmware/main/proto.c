@@ -12,6 +12,7 @@
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "nvs.h"
+#include "ota.h"
 #include "engine.h"
 #include "ir_rmt.h"
 #include "remote.h"
@@ -21,7 +22,7 @@
 #include "ui_store.h"
 #include "mbedtls/base64.h"
 
-#define FW_VERSION "0.2.0"
+#define FW_VERSION "0.3.0"
 #define LINE_MAX_LEN 12288
 
 volatile int g_ble_mtu = 23;
@@ -71,11 +72,11 @@ static void cmd_info(tr_id_t tr, long q)
     out_printf(&o, "{\"q\":%ld,\"ok\":true,\"fw\":\"%s\",\"name\":", q, FW_VERSION);
     out_jstr(&o, g_meta.device_name[0] ? g_meta.device_name : "IRCapsule");
     out_printf(&o, ",\"heap\":%u,\"minheap\":%u,\"up\":%lld,\"layer\":%u,\"rec\":%d,\"ns\":%d,\"nr\":%d,\"nd\":%d,\"drafts\":%d,"
-                   "\"access\":%d,\"dedupe\":%u,\"mtu\":%d,\"nvs\":{\"used\":%u,\"free\":%u,\"total\":%u},"
+                   "\"access\":%d,\"dedupe\":%u,\"mtu\":%d,\"chip\":\"esp32c3\",\"ota\":%u,\"nvs\":{\"used\":%u,\"free\":%u,\"total\":%u},"
                    "\"max\":{\"sig\":%d,\"rule\":%d,\"dev\":%d,\"raw\":%d,\"act\":%d}}",
                (unsigned)esp_get_free_heap_size(), (unsigned)esp_get_minimum_free_heap_size(),
                (long long)(esp_timer_get_time() / 1000000), engine_layer(), engine_recording(), ns, nr, nd, ndr,
-               secure_enabled(), g_meta.dedupe_ms, g_ble_mtu, (unsigned)st.used_entries, (unsigned)st.free_entries, (unsigned)st.total_entries,
+               secure_enabled(), g_meta.dedupe_ms, g_ble_mtu, (unsigned)ota_max(), (unsigned)st.used_entries, (unsigned)st.free_entries, (unsigned)st.total_entries,
                MAX_SIGNALS, MAX_RULES, MAX_DEVICES, MAX_RAW, MAX_ACTIONS);
     tr_end(tr, &o);
 }
@@ -388,6 +389,58 @@ static void cmd_access(tr_id_t tr, long q, const char *line)
     tr_end(tr, &o);
 }
 
+/* ---------- firmware update ----------
+ * ota_begin {size}  ota_chunk {o: offset, d: base64 of up to 2048 bytes} -> {next}  ota_end  ota_abort.
+ * A chunk whose offset is not the next expected one is not written: the reply is an error that carries "next", so the page can resend. */
+static uint32_t s_ota_size, s_ota_next;
+
+static void cmd_ota_begin(tr_id_t tr, long q, const char *line)
+{
+    long size = 0;
+    if (!js_int(line, "size", &size) || size <= 0 || (uint32_t)size > ota_max()) return reply_err(tr, q, "bad size");
+    if (ota_begin((uint32_t)size) != 0) return reply_err(tr, q, "cannot start the update");
+    s_ota_size = (uint32_t)size; s_ota_next = 0;
+    ilog("firmware update: %ld bytes", size);
+    reply_simple(tr, q, ",\"next\":0");
+}
+
+static void cmd_ota_chunk(tr_id_t tr, long q, const char *line)
+{
+    static uint8_t buf[2048 + 16];
+    long off = -1;
+    char extra[40];
+    if (!ota_active()) return reply_err(tr, q, "no update running");
+    if (!js_int(line, "o", &off) || off < 0) return reply_err(tr, q, "offset required");
+    if ((uint32_t)off != s_ota_next) {
+        out_t o; tr_begin(tr, &o);
+        out_printf(&o, "{\"q\":%ld,\"ok\":false,\"err\":\"out of order\",\"next\":%u}", q, (unsigned)s_ota_next);
+        tr_end(tr, &o);
+        return;
+    }
+    const char *d = strstr(line, "\"d\":\"");
+    if (!d) return reply_err(tr, q, "data required");
+    d += 5;
+    const char *e = strchr(d, '"');
+    size_t n = 0;
+    if (!e || mbedtls_base64_decode(buf, sizeof buf, &n, (const unsigned char *)d, (size_t)(e - d)) != 0 || n == 0) return reply_err(tr, q, "bad data");
+    if (n > s_ota_size - s_ota_next) { ota_abort(); return reply_err(tr, q, "more data than announced"); }
+    if (ota_write(buf, n) != 0) { ota_abort(); return reply_err(tr, q, "image refused or flash error"); }
+    s_ota_next += (uint32_t)n;
+    snprintf(extra, sizeof extra, ",\"next\":%u", (unsigned)s_ota_next);
+    reply_simple(tr, q, extra);
+}
+
+static void cmd_ota_end(tr_id_t tr, long q)
+{
+    if (!ota_active()) return reply_err(tr, q, "no update running");
+    if (s_ota_next != s_ota_size) return reply_err(tr, q, "not all bytes arrived");
+    if (ota_end() != 0) return reply_err(tr, q, "image rejected");
+    ilog("firmware update accepted, restarting");
+    reply_simple(tr, q, NULL);
+    vTaskDelay(pdMS_TO_TICKS(500));
+    esp_restart();
+}
+
 static void handle(const char *line, tr_id_t tr)
 {
     long q = 0, v;
@@ -477,6 +530,14 @@ static void handle(const char *line, tr_id_t tr)
         reply_simple(tr, q, NULL);
         vTaskDelay(pdMS_TO_TICKS(300));
         esp_restart();
+    } else if (!strcmp(cmd, "ota_begin")) {
+        cmd_ota_begin(tr, q, line);
+    } else if (!strcmp(cmd, "ota_chunk")) {
+        cmd_ota_chunk(tr, q, line);
+    } else if (!strcmp(cmd, "ota_end")) {
+        cmd_ota_end(tr, q);
+    } else if (!strcmp(cmd, "ota_abort")) {
+        ota_abort(); reply_simple(tr, q, NULL);
     } else if (!strcmp(cmd, "reboot")) {
         reply_simple(tr, q, NULL);
         vTaskDelay(pdMS_TO_TICKS(300));
