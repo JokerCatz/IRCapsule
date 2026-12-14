@@ -46,6 +46,12 @@ try {
   ok(m2.dropBin === 0, 'the test really dropped frames');
 
   await open('en');
+  const m5 = S.link; m5.failBin = true;   // the binary characteristic exists but every write fails
+  d.getElementById('ota-go').click(); await waitIdle(120000);
+  const un5 = m5.otaDone ? await unpack(m5.otaDone) : new Uint8Array();
+  ok(un5.length === img.length && un5.every((c, i) => c === img[i]), 'when binary writes fail the page falls back to the JSON path and still finishes');
+
+  await open('en');
   S.info = { ...S.info, bin: 0 };   // a firmware without the binary characteristic: the JSON path
   const m4 = S.link; m4.dropNext = true;
   d.getElementById('ota-go').click(); await waitIdle(120000);

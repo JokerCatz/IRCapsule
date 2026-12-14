@@ -586,7 +586,10 @@ class BleLink extends Link {
     for (let i = 0; i < b.length; i += 600) await this._pieces(enc.encode("~" + await this.channel.seal(b.slice(i, i + 600)) + "\n"));
   }
   /* One binary frame ([offset][bytes]) to the firmware data characteristic: no JSON, no base64, no encryption layer. Without response where the browser allows it. */
-  async writeBin(frame) { if (this.otac.writeValueWithoutResponse) await this.otac.writeValueWithoutResponse(frame); else await this.otac.writeValueWithResponse(frame); }
+  async writeBin(frame) {   // with a reply: slower than "without response" but Chrome/BlueZ/Android cannot flood the radio queue (that gave "GATT operation failed")
+    try { await this.otac.writeValueWithResponse(frame); }
+    catch (e) { await new Promise(r => setTimeout(r, 150)); await this.otac.writeValueWithResponse(frame); }   // once more, then the caller falls back
+  }
   get binOk() { return !!this.otac; }
   setMtu(mtu) { this.chunk = Math.max(20, Math.min(500, mtu - 3)); }   /* one write per ATT packet: fewer round trips than 180-byte pieces (a write is at most 512 bytes) */
   close() {
@@ -640,8 +643,11 @@ class MockLink extends Link {
     S.log.push({ t: 1000, m: "boot ok" });
   }
   async open() {}
-  get binOk() { return true; }
+  get binOk() { return !!this.otac; }
+  get otac() { return this.noBin ? null : (this._otac = this._otac || {}); }
+  set otac(v) { this.noBin = !v; }
   async writeBin(frame) {   /* what the capsule does with a write to the data characteristic: in order only, anything else is dropped */
+    if (this.failBin) throw new Error("GATT operation failed for unknown reason.");
     const o = this.ota; if (!o) return; const off = frame[0] | (frame[1] << 8) | (frame[2] << 16) | (frame[3] * 16777216);
     if (this.dropBin > 0 && off > 0) { this.dropBin--; return; }
     if (off !== o.next) return;
@@ -1516,7 +1522,7 @@ async function otaSend(img, version, unpacked) {   /* img: the bytes to send. un
   try {
     await S.dev.call("ota_begin", unpacked ? { size, z: img.length } : { size });
     let off = 0, tries = 0;
-    if (S.link && S.link.binOk && I.bin) {
+    if (S.link && S.link.binOk && I.bin) try {
       /* binary: frames of [offset u32][bytes] without a reply each; after every window ask how far the capsule is and continue from there (a lost frame is just resent) */
       const per = Math.max(16, S.link.chunk - 4), WINDOW = 4000;
       let stuck = 0;
@@ -1539,7 +1545,12 @@ async function otaSend(img, version, unpacked) {   /* img: the bytes to send. un
         if (stuck > 4) throw new Error("the capsule stopped taking data");
         off = next;
       }
-    } else
+    } catch (e) {
+      // the binary characteristic would not take data: go on over the normal JSON path from wherever the capsule is
+      if (!(S.link && S.link.otac) || /capsule (went back|stopped)/.test(e.message)) throw e;
+      S.link.otac = null;
+      off = (await S.dev.call("ota_pos", {}, 15000)).next;
+    }
     while (off < img.length) {
       otaPaint(t("Sending {pct}%", { pct: Math.floor(100 * off / img.length) }), off / img.length);
       try { const r = await S.dev.call("ota_chunk", { o: off, d: b64(img.subarray(off, off + OTA_CHUNK)) }, 15000); off = r.next; tries = 0; }
