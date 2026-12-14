@@ -15,6 +15,7 @@ async function open(lang) {
   w.confirm = () => true;
   S.tab = 'device'; w.renderTabs(); w.render(); await sleep(600);
 }
+const vn = (a, b) => w.eval(`verNewer(${JSON.stringify(a)}, ${JSON.stringify(b)})`);
 const latest = await (await fetch('firmware/latest.json')).json();
 const img = new Uint8Array(await (await fetch('firmware/' + latest.images.esp32c3.file)).arrayBuffer());
 const waitIdle = async (ms) => { for (let i = 0; i < ms / 100 && (S.ota.busy || S.ota.text); i++) await sleep(100); };
@@ -22,6 +23,7 @@ const text = () => d.getElementById('ota-card') ? d.getElementById('ota-card').t
 const toastText = () => [...d.querySelectorAll('.chip')].map((e) => e.textContent).join('|');
 try {
   await open('en');
+  ok(vn('0.3.0', '0.3.0-ota') && !vn('0.3.0', '0.3.0') && !vn('0.3.0-ota', '0.3.0') && vn('0.10.0', '0.9.9') && !vn('0.2.0', '0.3.0') && vn('1.0.0', '0.3.0-ota'), 'version comparison: a release is newer than the same number with a suffix');
   ok(!!d.getElementById('ota-card') && /demo/.test(text()) && d.getElementById('ota-newest').textContent === latest.version, 'the update card shows this board and the newest version');
   ok(!!d.getElementById('ota-go') && /Download and update to/.test(d.getElementById('ota-go').textContent), 'a newer version offers the download button');
   ok(/How it works/.test(text()) && /Releases page/.test(text()) && /roll|returns to the old one/.test(text()), 'the guidance is there: how it works, rollback, the manual way');
