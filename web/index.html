@@ -584,7 +584,7 @@ class BleLink extends Link {
     if (!this.encrypted) return this._pieces(b);
     for (let i = 0; i < b.length; i += 600) await this._pieces(enc.encode("~" + await this.channel.seal(b.slice(i, i + 600)) + "\n"));
   }
-  setMtu(mtu) { this.chunk = Math.max(20, Math.min(180, mtu - 3)); }
+  setMtu(mtu) { this.chunk = Math.max(20, Math.min(500, mtu - 3)); }   /* one write per ATT packet: fewer round trips than 180-byte pieces (a write is at most 512 bytes) */
   close() {
     try { this.dev.removeEventListener("gattserverdisconnected", this.gone); this.txc && this.txc.removeEventListener && this.txc.removeEventListener("characteristicvaluechanged", this.listener); } catch (e) {}
     try { this.dev.gatt.disconnect(); } catch (e) {}

@@ -219,6 +219,7 @@ void secure_link_close(uint16_t conn)
     UNLOCK();
 }
 
+void secure_fast(void) { uint16_t c = s_web; if (c != BLE_HS_CONN_HANDLE_NONE) ble_fast(c); }
 void secure_mtu(uint16_t conn, int mtu) { if (conn == s_web) g_ble_mtu = mtu; }
 
 /* A new page may reuse the Bluetooth connection (no new subscribe event): its hello starts the link over.

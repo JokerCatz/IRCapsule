@@ -60,6 +60,11 @@ bool ble_connected(void) { return secure_ready(); }
 bool ble_tx_ready(void) { return secure_ready(); }
 void ble_tx_write(const char *d, size_t n) { secure_tx(d, n); }
 int  ble_mtu(uint16_t conn) { return ble_att_mtu(conn); }
+void ble_fast(uint16_t conn)
+{
+    struct ble_gap_upd_params p = { .itvl_min = 6, .itvl_max = 12, .latency = 0, .supervision_timeout = 400 };   /* units: 1.25 ms, 1.25 ms, events, 10 ms */
+    ble_gap_update_params(conn, &p);   /* a refusal or an error changes nothing */
+}
 void ble_drop(uint16_t conn) { ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM); }
 
 bool ble_send(uint16_t conn, const char *d, size_t n)

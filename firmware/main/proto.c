@@ -22,7 +22,7 @@
 #include "ui_store.h"
 #include "mbedtls/base64.h"
 
-#define FW_VERSION "0.3.1"
+#define FW_VERSION "0.3.2"
 #define LINE_MAX_LEN 12288
 
 volatile int g_ble_mtu = 23;
@@ -401,6 +401,7 @@ static void cmd_ota_begin(tr_id_t tr, long q, const char *line)
     js_int(line, "z", &z);   /* optional: the data is raw deflate (window <= 4 KB) of this many bytes */
     if (z < 0 || z > size + size / 8 + 64) return reply_err(tr, q, "bad packed size");
     if (ota_begin((uint32_t)size, z > 0) != 0) return reply_err(tr, q, "cannot start the update");
+    if (tr == TR_BLE) secure_fast();   /* many small writes follow: a short connection interval makes each one quicker */
     s_ota_size = (uint32_t)(z > 0 ? z : size); s_ota_next = 0;
     ilog("firmware update: %ld bytes%s", size, z > 0 ? " (packed)" : "");
     reply_simple(tr, q, ",\"next\":0");

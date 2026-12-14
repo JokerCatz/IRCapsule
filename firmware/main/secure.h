@@ -27,4 +27,5 @@ bool secure_hello_again(const char *line);
 /* the accepted link, if any */
 bool secure_ready(void);
 bool secure_is_web(uint16_t conn);
+void secure_fast(void);                                   /* ask the accepted link for a short connection interval (a firmware update is about to start) */
 void secure_tx(const char *data, size_t len);             /* a piece of the outgoing line stream */
